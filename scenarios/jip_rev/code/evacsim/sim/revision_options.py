@@ -25,6 +25,20 @@
 #                           1 人 1 個の乱数を逆関数法で写すので、他の乱数の並びは元と同じ)
 #   log_decisions           経路変更の判断ごとに、持っていた情報・見積もった短縮時間・閾値 θ・結果を記録する
 #                           (decisions.jsonl.gz。結果は変えない)
+#   --- 2026-12-10 追加(revision/IMPL_TCUR_OWN_SPEED.md)---
+#   tcur_speed_mode         分岐後の T_cur に使う速度:"edge_last_step"(元:今いる edge の直前 1 ステップの全車平均)
+#                           / "own_recent"(自車の過去 N 秒の平均速度。原稿 3.3 節)(§1〜§8)
+#   tcur_speed_window_s     N [s](既定 60)
+#   tcur_speed_min_history_s  これより短い記録しかなければ自由流速度を使う(既定 10)
+#   tcur_speed_since_x      own_recent の窓を「X を過ぎてから」に限る(X の信号待ちを T_cur に入れない。12/10 追加、要決定)
+#   tcur_speed_since_signal own_recent の窓を「最後に信号交差点を通過してから」に限る(X・Y・Z すべて。12/10 追加)
+#   tcur_min_speed          T_cur の速度の下限 [m/s](既定 1.8。元の MIN_ROUTE_EVALUATION_SPEED)
+#   majority_require_positive_gain  同調で従うと決まっても、最短候補の短縮時間 > 0 のときだけ実行する(§9、案 B)
+#   majority_follow_mode    同調で従った後の経路の選び方:"legacy_uturn"(元の 2 経路:もう一方の入口へ U ターン)
+#                           / "best_maneuver"(式 (1) の候補のうち見積もり時間が最短。4 経路と同じ)(§10)
+#   tls_layout              信号:"original"(元の net)/ "paper_xyz"(原稿どおり X・Y・Z だけ)(§11)
+#   tls_green_s / tls_yellow_s  paper_xyz の青・黄の秒数(既定 35 / 8)
+#   fix_forward_target_update  前方変更の後に Agent と VehicleInfo の目的の入口を更新する(B4、§12)
 #
 # 注意:
 #   - TOML の設定キーで受け取る。--seed と --raw-output はコマンドラインでも
@@ -58,6 +72,9 @@ V2V_DTN = "v2v_dtn"
 V2V_ONLY = "v2v_only"
 COMMUNICATION_MODES = (LEGACY, V2V_DTN, V2V_ONLY)
 ROUND_BASED_MODES = (V2V_DTN, V2V_ONLY)
+TCUR_SPEED_MODES = ("edge_last_step", "own_recent")
+MAJORITY_FOLLOW_MODES = ("legacy_uturn", "best_maneuver")
+TLS_LAYOUTS = ("original", "paper_xyz")
 
 _BOOL_TRUE = {"1", "true", "yes", "on"}
 _BOOL_FALSE = {"0", "false", "no", "off"}
@@ -84,6 +101,18 @@ class RevisionOptions:
     avg_window_min_samples: int = 3
     theta_truncate_min: float | None = None
     information_output: str | None = None   # 未指定なら raw_output と同じ場所の information.jsonl.gz
+    tcur_speed_mode: str = "edge_last_step"
+    tcur_speed_window_s: float = 60.0
+    tcur_speed_min_history_s: float = 10.0
+    tcur_min_speed: float = 1.8
+    tcur_speed_since_x: bool = False
+    tcur_speed_since_signal: bool = False
+    majority_require_positive_gain: bool = False
+    majority_follow_mode: str = "legacy_uturn"
+    tls_layout: str = "original"
+    tls_green_s: float = 35.0
+    tls_yellow_s: float = 8.0
+    fix_forward_target_update: bool = False
     config_path: str | None = None
 
     @property
@@ -157,6 +186,32 @@ def options_from_config(cfg: dict) -> RevisionOptions:
         opts.log_decisions = _to_bool("log_decisions", cfg["log_decisions"])
     if cfg.get("information_output"):
         opts.information_output = str(cfg["information_output"])
+    if "tcur_speed_mode" in cfg:
+        opts.tcur_speed_mode = str(cfg["tcur_speed_mode"]).strip().lower()
+    if cfg.get("tcur_speed_window_s") is not None:
+        opts.tcur_speed_window_s = float(cfg["tcur_speed_window_s"])
+    if cfg.get("tcur_speed_min_history_s") is not None:
+        opts.tcur_speed_min_history_s = float(cfg["tcur_speed_min_history_s"])
+    if "tcur_speed_since_signal" in cfg:
+        opts.tcur_speed_since_signal = _to_bool("tcur_speed_since_signal", cfg["tcur_speed_since_signal"])
+    if "tcur_speed_since_x" in cfg:
+        opts.tcur_speed_since_x = _to_bool("tcur_speed_since_x", cfg["tcur_speed_since_x"])
+    if cfg.get("tcur_min_speed") is not None:
+        opts.tcur_min_speed = float(cfg["tcur_min_speed"])
+    if "majority_require_positive_gain" in cfg:
+        opts.majority_require_positive_gain = _to_bool(
+            "majority_require_positive_gain", cfg["majority_require_positive_gain"])
+    if "majority_follow_mode" in cfg:
+        opts.majority_follow_mode = str(cfg["majority_follow_mode"]).strip().lower()
+    if "tls_layout" in cfg:
+        opts.tls_layout = str(cfg["tls_layout"]).strip().lower()
+    if cfg.get("tls_green_s") is not None:
+        opts.tls_green_s = float(cfg["tls_green_s"])
+    if cfg.get("tls_yellow_s") is not None:
+        opts.tls_yellow_s = float(cfg["tls_yellow_s"])
+    if "fix_forward_target_update" in cfg:
+        opts.fix_forward_target_update = _to_bool(
+            "fix_forward_target_update", cfg["fix_forward_target_update"])
     validate(opts)
     return opts
 
@@ -185,6 +240,28 @@ def validate(opts: RevisionOptions) -> None:
         raise ValueError("free_flow_speed must be positive")
     if opts.end_simulation_time is not None and opts.end_simulation_time <= 0:
         raise ValueError("end_simulation_time must be positive")
+    if opts.tcur_speed_mode not in TCUR_SPEED_MODES:
+        raise ValueError(f"tcur_speed_mode must be one of {TCUR_SPEED_MODES}: {opts.tcur_speed_mode!r}")
+    if not opts.tcur_speed_window_s > 0:
+        raise ValueError("tcur_speed_window_s must be positive")
+    if not 0 < opts.tcur_speed_min_history_s <= opts.tcur_speed_window_s:
+        raise ValueError("tcur_speed_min_history_s must be in (0, tcur_speed_window_s]")
+    if opts.tcur_speed_since_signal and opts.tcur_speed_mode != "own_recent":
+        raise ValueError("tcur_speed_since_signal requires tcur_speed_mode = 'own_recent'")
+    if opts.tcur_speed_since_x and opts.tcur_speed_mode != "own_recent":
+        raise ValueError("tcur_speed_since_x requires tcur_speed_mode = 'own_recent'")
+    if not opts.tcur_min_speed > 0:
+        raise ValueError("tcur_min_speed must be positive")
+    if opts.majority_follow_mode not in MAJORITY_FOLLOW_MODES:
+        raise ValueError(f"majority_follow_mode must be one of {MAJORITY_FOLLOW_MODES}: {opts.majority_follow_mode!r}")
+    if opts.majority_require_positive_gain and opts.majority_follow_mode != "best_maneuver":
+        raise ValueError("majority_require_positive_gain requires majority_follow_mode = 'best_maneuver'")
+    if opts.tls_layout not in TLS_LAYOUTS:
+        raise ValueError(f"tls_layout must be one of {TLS_LAYOUTS}: {opts.tls_layout!r}")
+    for key in ("tls_green_s", "tls_yellow_s"):
+        v = getattr(opts, key)
+        if not (v > 0 and float(v).is_integer()):
+            raise ValueError(f"{key} must be a positive whole number of seconds (step length is 1 s): {v}")
 
 
 def _pop_option(argv: list[str], name: str) -> str | None:

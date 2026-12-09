@@ -1,0 +1,96 @@
+# E2E-rev1210-4r:12/10 の修正一式の 4 経路(1-1-4)での動作確認。round 単位の通信も 12/10 に移植済み
+#   版   : v1 = 新しいフラグなし、v2 = T_cur・信号・B4(同調は 4 経路では最初から best_maneuver 相当)
+#   通信 : v1・v2 は legacy、only_v2・dtn_v2 は round 単位の通信(12/10 に 1-1-4 へ移植)
+#   回数 : 1 条件 × 4 版 × シード 1–2 = 8 回
+name = "E2E-rev1210-4r"
+description = "e2e: 12/10 の修正一式(4 経路、legacy 通信)"
+seed_start = 1
+seed_end = 2
+early_rate = 1.0
+v2v_rate = 1.0
+layouts = ["1-1-4"]
+
+[conditions.mu150_p030]
+config = "scenarios/JIP/configs/config_scenario_21.toml"
+expect = { active_route_change_threshold_center = 150.0, active_route_change_threshold_spread = 100.0, p_follow = 0.3 }
+
+[variants.v1]
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+end_simulation_time = 4000
+save_raw = true
+log_decisions = true
+fix_pre_x_alternatives = true
+
+[variants.v2]
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+end_simulation_time = 4000
+save_raw = true
+log_decisions = true
+fix_pre_x_alternatives = true
+tcur_speed_mode = "own_recent"          # 12/10:T_cur は自車の過去 N 秒の平均速度(§1〜§8)
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true             # 12/10:窓は X を過ぎてから(X の信号待ちを T_cur に入れない)
+tcur_speed_since_signal = true        # 12/10:窓は最後に信号(X・Y・Z)を過ぎてから(直前の信号での減速を入れない)
+majority_follow_mode = "best_maneuver"  # 12/10:同調は 4 経路と同じ規則(§10)
+tls_layout = "paper_xyz"                # 12/10:信号は X・Y・Z だけ(§11)。青 35・黄 8
+fix_forward_target_update = true        # 12/10:B4(§12)
+
+[variants.only_v2]
+communication_mode = "v2v_only"
+log_information = true
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+end_simulation_time = 4000
+save_raw = true
+log_decisions = true
+fix_pre_x_alternatives = true
+tcur_speed_mode = "own_recent"          # 12/10:T_cur は自車の過去 N 秒の平均速度(§1〜§8)
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true             # 12/10:窓は X を過ぎてから(X の信号待ちを T_cur に入れない)
+tcur_speed_since_signal = true        # 12/10:窓は最後に信号(X・Y・Z)を過ぎてから(直前の信号での減速を入れない)
+majority_follow_mode = "best_maneuver"  # 12/10:同調は 4 経路と同じ規則(§10)
+tls_layout = "paper_xyz"                # 12/10:信号は X・Y・Z だけ(§11)。青 35・黄 8
+fix_forward_target_update = true        # 12/10:B4(§12)
+
+[variants.dtn_v2]
+communication_mode = "v2v_dtn"
+log_information = true
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+end_simulation_time = 4000
+save_raw = true
+log_decisions = true
+fix_pre_x_alternatives = true
+tcur_speed_mode = "own_recent"          # 12/10:T_cur は自車の過去 N 秒の平均速度(§1〜§8)
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true             # 12/10:窓は X を過ぎてから(X の信号待ちを T_cur に入れない)
+tcur_speed_since_signal = true        # 12/10:窓は最後に信号(X・Y・Z)を過ぎてから(直前の信号での減速を入れない)
+majority_follow_mode = "best_maneuver"  # 12/10:同調は 4 経路と同じ規則(§10)
+tls_layout = "paper_xyz"                # 12/10:信号は X・Y・Z だけ(§11)。青 35・黄 8
+fix_forward_target_update = true        # 12/10:B4(§12)
+
+[compare]
+baseline = "v1"
+treatment = "v2"

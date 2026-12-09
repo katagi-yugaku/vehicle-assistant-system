@@ -1,0 +1,46 @@
+# E2-none-v2:通信なしの基準線(IMPL_TCUR_OWN_SPEED.md §5 の 5)。v2 の修正一式(9 m/s、W=300、信号 X・Y・Z、B4)
+#   通信なし = どの車も通信できない(v2v_rate = 0)。経路変更が起きないので、結果は μθ・P によらないはず。
+#   確認のため μθ = 150 / 350(P = 0.10)の 2 条件で回し、両者が一致することも見る。
+#   回数 : 2 × シード 1–50 = 100 回
+name = "E2-none-v2"
+description = "通信なし(基準線)、v2 の修正一式"
+seed_start = 1
+seed_end = 50
+early_rate = 1.0
+v2v_rate = 1.0
+layouts = ["1-1-2"]
+aggregator = "aggregate_e2.py"
+
+[conditions.mu150_p010]
+config = "scenarios/JIP/configs/config_scenario_1.toml"
+expect = { active_route_change_threshold_center = 150.0, active_route_change_threshold_spread = 100.0, p_follow = 0.1 }
+
+[conditions.mu350_p010]
+config = "scenarios/JIP/configs/config_scenario_5.toml"
+expect = { active_route_change_threshold_center = 350.0, active_route_change_threshold_spread = 100.0, p_follow = 0.1 }
+
+[variants.none]
+communication_mode = "v2v_dtn"
+v2v_rate = 0.0
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+end_simulation_time = 4000
+save_raw = true
+log_information = true
+log_decisions = true
+tcur_speed_mode = "own_recent"          # 12/10:T_cur は自車の過去 N 秒の平均速度(§1〜§8)
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true             # 12/10:窓は X を過ぎてから(X の信号待ちを T_cur に入れない)
+tcur_speed_since_signal = true        # 12/10:窓は最後に信号(X・Y・Z)を過ぎてから(直前の信号での減速を入れない)
+majority_follow_mode = "best_maneuver"  # 12/10:同調は 4 経路と同じ規則(§10)
+tls_layout = "paper_xyz"                # 12/10:信号は X・Y・Z だけ(§11)。青 35・黄 8
+fix_forward_target_update = true        # 12/10:B4(§12)
+
+[compare]
+pairs = []
+labels = { none = "No communication" }

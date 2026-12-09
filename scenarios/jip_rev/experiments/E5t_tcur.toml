@@ -1,0 +1,211 @@
+# E5t:T_cur の窓 N の感度(IMPL_TCUR_OWN_SPEED.md §5 の 2)。12/11 に N を確定する判断材料
+#   条件 : μθ = 50 / 150 s(σθ = 100)× P = 0.10 / 0.30 = 4 条件
+#   版   : {V2V only, DTN} × N = 30 / 60 / 120 s(窓は X を過ぎてから)= 6 版
+#          + {V2V only, DTN} × N = 60 s で窓に X より前を含む(tcur_speed_since_x = false。12/10 の確認で
+#            X の信号待ちが T_cur に入り、X 直後の U ターンが急増した版)= 2 版
+#   θ    : 4 条件とも 0 で切った切断正規分布(μθ = 50 は本実験と同じ。μθ = 150 は本実験(切断なし)と少し違う点に注意)
+#   回数 : 4 × 8 × シード 1–10 = 320 回
+#   見るもの: tools/analyze_decisions.py の「分岐後の短縮(中央値)」「T_cur の速度」「同調で従った判断の短縮 ≤ 0 の割合」、
+#            N ごとの完了時刻・平均到着、DTN − V2V only の差
+name = "E5t-tcur"
+description = "感度: T_cur の窓 N = 30/60/120 s(2 経路、μθ 50/150 × P 0.10/0.30、V2V only / DTN)"
+seed_start = 1
+seed_end = 10
+early_rate = 1.0
+v2v_rate = 1.0
+layouts = ["1-1-2"]
+aggregator = "aggregate_e2.py"
+
+[conditions.mu050_p010]
+config = "scenarios/JIP/configs/rev_e4h_ext/config_e4h_mu050_p010.toml"
+expect = { active_route_change_threshold_center = 50.0, active_route_change_threshold_spread = 100.0, p_follow = 0.1 }
+
+[conditions.mu050_p030]
+config = "scenarios/JIP/configs/rev_e4h_ext/config_e4h_mu050_p030.toml"
+expect = { active_route_change_threshold_center = 50.0, active_route_change_threshold_spread = 100.0, p_follow = 0.3 }
+
+[conditions.mu150_p010]
+config = "scenarios/JIP/configs/config_scenario_1.toml"
+expect = { active_route_change_threshold_center = 150.0, active_route_change_threshold_spread = 100.0, p_follow = 0.1 }
+
+[conditions.mu150_p030]
+config = "scenarios/JIP/configs/config_scenario_21.toml"
+expect = { active_route_change_threshold_center = 150.0, active_route_change_threshold_spread = 100.0, p_follow = 0.3 }
+
+[variants.only_n030]
+communication_mode = "v2v_only"
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+end_simulation_time = 4000
+save_raw = true
+log_information = true
+log_decisions = true
+tcur_speed_mode = "own_recent"          # 12/10:T_cur は自車の過去 N 秒の平均速度(§1〜§8)
+tcur_speed_window_s = 30.0
+tcur_speed_since_x = true             # 12/10:窓は X を過ぎてから(X の信号待ちを T_cur に入れない)
+tcur_speed_since_signal = true        # 12/10:窓は最後に信号(X・Y・Z)を過ぎてから(直前の信号での減速を入れない)
+majority_follow_mode = "best_maneuver"  # 12/10:同調は 4 経路と同じ規則(§10)
+tls_layout = "paper_xyz"                # 12/10:信号は X・Y・Z だけ(§11)。青 35・黄 8
+fix_forward_target_update = true        # 12/10:B4(§12)
+theta_truncate_min = 0.0
+
+[variants.dtn_n030]
+communication_mode = "v2v_dtn"
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+end_simulation_time = 4000
+save_raw = true
+log_information = true
+log_decisions = true
+tcur_speed_mode = "own_recent"          # 12/10:T_cur は自車の過去 N 秒の平均速度(§1〜§8)
+tcur_speed_window_s = 30.0
+tcur_speed_since_x = true             # 12/10:窓は X を過ぎてから(X の信号待ちを T_cur に入れない)
+tcur_speed_since_signal = true        # 12/10:窓は最後に信号(X・Y・Z)を過ぎてから(直前の信号での減速を入れない)
+majority_follow_mode = "best_maneuver"  # 12/10:同調は 4 経路と同じ規則(§10)
+tls_layout = "paper_xyz"                # 12/10:信号は X・Y・Z だけ(§11)。青 35・黄 8
+fix_forward_target_update = true        # 12/10:B4(§12)
+theta_truncate_min = 0.0
+
+[variants.only_n060]
+communication_mode = "v2v_only"
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+end_simulation_time = 4000
+save_raw = true
+log_information = true
+log_decisions = true
+tcur_speed_mode = "own_recent"          # 12/10:T_cur は自車の過去 N 秒の平均速度(§1〜§8)
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true             # 12/10:窓は X を過ぎてから(X の信号待ちを T_cur に入れない)
+tcur_speed_since_signal = true        # 12/10:窓は最後に信号(X・Y・Z)を過ぎてから(直前の信号での減速を入れない)
+majority_follow_mode = "best_maneuver"  # 12/10:同調は 4 経路と同じ規則(§10)
+tls_layout = "paper_xyz"                # 12/10:信号は X・Y・Z だけ(§11)。青 35・黄 8
+fix_forward_target_update = true        # 12/10:B4(§12)
+theta_truncate_min = 0.0
+
+[variants.dtn_n060]
+communication_mode = "v2v_dtn"
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+end_simulation_time = 4000
+save_raw = true
+log_information = true
+log_decisions = true
+tcur_speed_mode = "own_recent"          # 12/10:T_cur は自車の過去 N 秒の平均速度(§1〜§8)
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true             # 12/10:窓は X を過ぎてから(X の信号待ちを T_cur に入れない)
+tcur_speed_since_signal = true        # 12/10:窓は最後に信号(X・Y・Z)を過ぎてから(直前の信号での減速を入れない)
+majority_follow_mode = "best_maneuver"  # 12/10:同調は 4 経路と同じ規則(§10)
+tls_layout = "paper_xyz"                # 12/10:信号は X・Y・Z だけ(§11)。青 35・黄 8
+fix_forward_target_update = true        # 12/10:B4(§12)
+theta_truncate_min = 0.0
+
+[variants.only_n120]
+communication_mode = "v2v_only"
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+end_simulation_time = 4000
+save_raw = true
+log_information = true
+log_decisions = true
+tcur_speed_mode = "own_recent"          # 12/10:T_cur は自車の過去 N 秒の平均速度(§1〜§8)
+tcur_speed_window_s = 120.0
+tcur_speed_since_x = true             # 12/10:窓は X を過ぎてから(X の信号待ちを T_cur に入れない)
+tcur_speed_since_signal = true        # 12/10:窓は最後に信号(X・Y・Z)を過ぎてから(直前の信号での減速を入れない)
+majority_follow_mode = "best_maneuver"  # 12/10:同調は 4 経路と同じ規則(§10)
+tls_layout = "paper_xyz"                # 12/10:信号は X・Y・Z だけ(§11)。青 35・黄 8
+fix_forward_target_update = true        # 12/10:B4(§12)
+theta_truncate_min = 0.0
+
+[variants.dtn_n120]
+communication_mode = "v2v_dtn"
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+end_simulation_time = 4000
+save_raw = true
+log_information = true
+log_decisions = true
+tcur_speed_mode = "own_recent"          # 12/10:T_cur は自車の過去 N 秒の平均速度(§1〜§8)
+tcur_speed_window_s = 120.0
+tcur_speed_since_x = true             # 12/10:窓は X を過ぎてから(X の信号待ちを T_cur に入れない)
+tcur_speed_since_signal = true        # 12/10:窓は最後に信号(X・Y・Z)を過ぎてから(直前の信号での減速を入れない)
+majority_follow_mode = "best_maneuver"  # 12/10:同調は 4 経路と同じ規則(§10)
+tls_layout = "paper_xyz"                # 12/10:信号は X・Y・Z だけ(§11)。青 35・黄 8
+fix_forward_target_update = true        # 12/10:B4(§12)
+theta_truncate_min = 0.0
+
+[variants.only_n060_all]
+communication_mode = "v2v_only"
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+end_simulation_time = 4000
+save_raw = true
+log_information = true
+log_decisions = true
+tcur_speed_mode = "own_recent"          # 12/10:T_cur は自車の過去 N 秒の平均速度(§1〜§8)
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = false             # 12/10:窓は X を過ぎてから(X の信号待ちを T_cur に入れない)
+majority_follow_mode = "best_maneuver"  # 12/10:同調は 4 経路と同じ規則(§10)
+tls_layout = "paper_xyz"                # 12/10:信号は X・Y・Z だけ(§11)。青 35・黄 8
+fix_forward_target_update = true        # 12/10:B4(§12)
+theta_truncate_min = 0.0
+
+[variants.dtn_n060_all]
+communication_mode = "v2v_dtn"
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+end_simulation_time = 4000
+save_raw = true
+log_information = true
+log_decisions = true
+tcur_speed_mode = "own_recent"          # 12/10:T_cur は自車の過去 N 秒の平均速度(§1〜§8)
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = false             # 12/10:窓は X を過ぎてから(X の信号待ちを T_cur に入れない)
+majority_follow_mode = "best_maneuver"  # 12/10:同調は 4 経路と同じ規則(§10)
+tls_layout = "paper_xyz"                # 12/10:信号は X・Y・Z だけ(§11)。青 35・黄 8
+fix_forward_target_update = true        # 12/10:B4(§12)
+theta_truncate_min = 0.0
+
+[compare]
+pairs = [["only_n030", "dtn_n030"], ["only_n060", "dtn_n060"], ["only_n120", "dtn_n120"], ["only_n060_all", "dtn_n060_all"]]
+labels = { only_n030 = "V2V only N=30", dtn_n030 = "Vehicular DTN N=30", only_n060 = "V2V only N=60", dtn_n060 = "Vehicular DTN N=60", only_n120 = "V2V only N=120", dtn_n120 = "Vehicular DTN N=120", only_n060_all = "V2V only N=60 (incl. before X)", dtn_n060_all = "Vehicular DTN N=60 (incl. before X)" }

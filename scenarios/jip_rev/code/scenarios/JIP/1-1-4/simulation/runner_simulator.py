@@ -5,6 +5,7 @@ import os
 import random
 import sys
 from collections import Counter, defaultdict
+import json
 from pathlib import Path
 import optparse
 import argparse
@@ -21,7 +22,8 @@ import secrets
 # =========================
 from evacsim.sim import revision_options as _rev
 
-_REV = _rev.bootstrap(sys.argv, supported_modes=(_rev.LEGACY,), layout="1-1-4")
+# 改訂(12/10):round 単位の通信(v2v_dtn / v2v_only)を 1-1-2 から移植した(元は legacy だけ)
+_REV = _rev.bootstrap(sys.argv, layout="1-1-4")
 
 # =========================
 # Third-party libraries
@@ -107,6 +109,8 @@ from evacsim.sim.routing import (
     RouteManeuverDecision,
     evaluate_route_maneuver_decision,
     find_alternative_shelter_choice,
+    update_own_speed_tracker,
+    update_target_after_forward_change,
 )
 
 from evacsim.core.motivation import (
@@ -172,6 +176,10 @@ HERE = Path(__file__).resolve()
 MAP_ONE_DIR = HERE.parent.parent          # .../scenarios/its102/map_one
 DATA_DIR = MAP_ONE_DIR / "data"
 SUMO_CFG = DATA_DIR / "ishinomaki_one_four_one.sumocfg"
+# 改訂(tls_layout、§11):原稿どおり X・Y・Z だけに信号を置いた net を使う
+if _REV.tls_layout == "paper_xyz":
+    SUMO_CFG = DATA_DIR / "ishinomaki_one_four_one_paper_tls.sumocfg"
+PAPER_TLS_IDS = ("918333600", "2223514512", "2163628490")  # X, Y, Z
 
 # =========================
 # 1) シミュレーション基本設定・時間評価
@@ -204,6 +212,47 @@ _evac_time_module.AVG_WINDOW_MIN_SAMPLES = _REV.avg_window_min_samples
 # 改訂: 経路変更の閾値 θ を切断正規分布にする(未指定なら元の正規分布)
 import evacsim.sim.initialization as _init_module  # noqa: E402
 _init_module.THETA_TRUNCATE_MIN = _REV.theta_truncate_min
+# 改訂(§1〜§9):T_cur の速度、同調の案 B
+import evacsim.sim.routing as _routing_module_rev  # noqa: E402
+_routing_module_rev.TCUR_SPEED_MODE = _REV.tcur_speed_mode
+_routing_module_rev.TCUR_SPEED_WINDOW_S = _REV.tcur_speed_window_s
+_routing_module_rev.TCUR_SPEED_MIN_HISTORY_S = _REV.tcur_speed_min_history_s
+_routing_module_rev.TCUR_SPEED_SINCE_X = _REV.tcur_speed_since_x
+_routing_module_rev.TCUR_SPEED_SINCE_SIGNAL = _REV.tcur_speed_since_signal
+_routing_module_rev.TCUR_PRE_X_EDGES = frozenset(PRE_X_SKIP_EDGES)
+_routing_module_rev.MIN_ROUTE_EVALUATION_SPEED = _REV.tcur_min_speed
+_routing_module_rev.MAJORITY_REQUIRE_POSITIVE_GAIN = _REV.majority_require_positive_gain
+# §10:4 経路は最初から best_maneuver 相当(majority_follow_mode の値は使わず、[RUN_CONFIG] に出すだけ)。
+# 改訂(log_decisions):判断の記録(結果は変えない)
+_DECISIONS: list = []
+
+
+def _log_decision(rec: dict) -> None:
+    rec.setdefault("t", float(traci.simulation.getTime()))
+    _DECISIONS.append(rec)
+
+
+def _write_decisions() -> None:
+    if not _REV.log_decisions or not _REV.raw_output:
+        return
+    import gzip
+    path = Path(_REV.raw_output).resolve().parent / "decisions.jsonl.gz"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(path, "wt", encoding="utf-8") as f:
+        for rec in _DECISIONS:
+            f.write(json.dumps(rec, ensure_ascii=False, default=str, separators=(",", ":")) + "\n")
+    print(f"[DECISION_LOG] path={path} n={len(_DECISIONS)}")
+
+
+if _REV.log_decisions:
+    _routing_module_rev.DECISION_LOGGER = _log_decision
+
+
+def _forward_target_update(agent, veh_info, route_after, shelter_id) -> None:
+    """改訂(B4、§12):fix_forward_target_update のときだけ目的の入口を更新する。"""
+    if not _REV.fix_forward_target_update:
+        return
+    update_target_after_forward_change(agent, veh_info, route_after, shelter_id)
 if _REV.fix_alternative_from_table and _REV.travel_time_offset != 0:
     print("[RUN_CONFIG_NOTE] fix_alternative_from_table uses table values directly; "
           f"travel_time_offset={_REV.travel_time_offset} is subtracted from them "
@@ -1056,6 +1105,11 @@ def _execute_route_maneuver_decision(
             expected_target_shelter_id=candidate.shelter_id,
         )
         if success:
+            # 改訂(B4)
+            _forward_target_update(
+                agent_by_current_vehID, vehInfo_by_current_vehID,
+                route_after, candidate.shelter_id,
+            )
             _mark_successful_route_change(
                 logical_vehicle_id=logical_vehicle_id,
                 sumo_vehicle_id_before=current_vehID,
@@ -1192,8 +1246,240 @@ def run():
         if _REV.log_sections:
             _rev.RAW.maybe_log_sections(traci.simulation.getTime(), traci)
         control_vehicles()
+        if _REV.log_information:
+            _log_information_round(traci.simulation.getTime())
+    _close_information_log()
+    _write_decisions()
     traci.close()
     sys.stdout.flush()
+
+# 改訂(B2、12/10 に 1-1-4 へ移植):通信方式。legacy は元の車両ごとの通信(v2v_communication)。
+COMMUNICATION_INTERVAL = 10.0
+ROUND_BASED_COMMUNICATION = _REV.round_based_communication
+LAST_COMMUNICATION_ROUND_RESULT = None
+
+
+# 改訂(M3): 情報伝達の記録(log_information = true のときだけ。シミュレーションの状態は変えない)
+#   通信ラウンドの時刻(10 s ごと)に、全車両について 1 行ずつ JSON で書く:
+#   {"t": 時刻, "mode": 通信方式,
+#    "v": [[sumo_id, edge, lane_pos, x, y, comm, info_t, n_routes, direct, comp], ...],
+#    "comps": [連結成分の大きさ, ...]}
+#     info_t   : 持っている経路情報の元の時刻(避難所で受け取った時刻)。なければ null
+#     n_routes : その情報に入っている経路の数(2 未満なら判断に入らない)
+#     direct   : このラウンドで避難所から直接受け取ったか(round 単位の通信のときだけ)
+#     comp     : このラウンドの連結成分の番号(round 単位の通信のときだけ)
+# =========================
+_INFORMATION_LOG = None
+
+
+def _information_log_path() -> str:
+    if _REV.information_output:
+        return _REV.information_output
+    return str(Path(_REV.raw_output).resolve().parent / "information.jsonl.gz")
+
+
+def _log_information_round(current_time: float) -> None:
+    global _INFORMATION_LOG
+    if not _is_interval_step(current_time, COMMUNICATION_INTERVAL):
+        return
+    if _INFORMATION_LOG is None:
+        import gzip
+        path = _information_log_path()
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        _INFORMATION_LOG = gzip.open(path, "wt", encoding="utf-8")
+        print(f"[INFORMATION_LOG] path={path}")
+
+    comp_by_vehicle: dict[str, int] = {}
+    comps: list[int] = []
+    result = LAST_COMMUNICATION_ROUND_RESULT if ROUND_BASED_COMMUNICATION else None
+    communication_round = int(round(current_time / COMMUNICATION_INTERVAL))
+    if result is not None and getattr(result, "communication_round", None) == communication_round:
+        for idx, comp in enumerate(result.connected_components):
+            comps.append(len(comp))
+            for vid in comp:
+                comp_by_vehicle[vid] = idx
+
+    rows = []
+    for vid in traci.vehicle.getIDList():
+        vi = vehInfo_by_vehID_dict.get(vid)
+        if vi is None:
+            continue
+        try:
+            edge = traci.vehicle.getRoadID(vid)
+            lane_pos = traci.vehicle.getLanePosition(vid)
+            x, y = traci.vehicle.getPosition(vid)
+        except Exception:
+            continue
+        info = vi.get_avg_evac_time_by_route_by_recive_time() or {}
+        info_t, n_routes = None, 0
+        if info:
+            latest = max(info)
+            n_routes = len(info.get(latest) or {})
+            if n_routes:
+                info_t = float(latest)
+        direct = None
+        if ROUND_BASED_COMMUNICATION and hasattr(vi, "get_forwardable_information_records"):
+            direct = bool(vi.get_forwardable_information_records(
+                communication_round, information_kinds={"route_average_time"}))
+        rows.append([vid, edge, round(lane_pos, 1), round(x, 1), round(y, 1),
+                     bool(vi.get_vehicle_comm_enabled_flag()), info_t, n_routes,
+                     direct, comp_by_vehicle.get(vid)])
+    _INFORMATION_LOG.write(json.dumps(
+        {"t": float(current_time), "mode": _REV.communication_mode, "v": rows, "comps": comps},
+        separators=(",", ":")) + "\n")
+
+
+def _close_information_log() -> None:
+    global _INFORMATION_LOG
+    if _INFORMATION_LOG is not None:
+        _INFORMATION_LOG.close()
+        _INFORMATION_LOG = None
+
+
+# =========================
+# 改訂(B2): round 単位の通信(jip/v2v-only eda485c の runner から取り込み)
+# communication_mode = v2v_dtn / v2v_only のときだけ使う。
+# =========================
+def _build_candidate_neighbors(
+    active_vehicle_ids: tuple[str, ...],
+    *,
+    step_cache,
+) -> dict[str, tuple[str, ...]]:
+    """通信ラウンド開始時点の近傍候補を全車両分まとめて取得する。"""
+    active_vehicle_id_set = set(active_vehicle_ids)
+    candidates: dict[str, tuple[str, ...]] = {}
+
+    for vehicle_id in active_vehicle_ids:
+        try:
+            around_vehicle_ids = get_around_vehIDs(
+                target_vehID=vehicle_id,
+                custome_edge_list=custome_edge_list,
+                step_cache=step_cache,
+            )
+        except Exception as exc:
+            print(
+                "[COMMUNICATION_NEIGHBOR_WARNING]",
+                f"vehicle_id={vehicle_id}",
+                f"error={exc}",
+            )
+            around_vehicle_ids = ()
+
+        candidates[vehicle_id] = tuple(
+            sorted(
+                other_vehicle_id
+                for other_vehicle_id in around_vehicle_ids
+                if other_vehicle_id in active_vehicle_id_set
+                and other_vehicle_id != vehicle_id
+            )
+        )
+
+    return candidates
+
+
+def process_communication_round(
+    *,
+    active_vehicle_ids: tuple[str, ...],
+    current_time: float,
+    step_cache,
+    tsunami_detected_vehicle_ids: tuple[str, ...] = (),
+):
+    """
+    1通信ラウンドを順序非依存で処理する(eda485c と同じ)。
+
+    1. 全車両のV2Shelter直接取得情報を確定
+    2. 必要なら津波前兆の直接検知情報を確定
+    3. 通信開始時点のスナップショットからV2V共有結果を一括計算
+    """
+    from evacsim.sim.communication import (  # round 実装(差し替え済み)
+        CommunicationMode,
+        execute_v2v_communication_round_traci,
+        record_direct_tsunami_precursor_info,
+    )
+
+    communication_mode = CommunicationMode(_REV.communication_mode)
+    communication_round = int(
+        round(current_time / COMMUNICATION_INTERVAL)
+    )
+
+    shelter_edge_ids = set(edgeID_by_shelterID.values())
+    shelter_id_by_vehicle_id: dict[str, str] = {}
+    eligible_vehicle_ids: list[str] = []
+
+    for vehicle_id in active_vehicle_ids:
+        vehicle_info = vehInfo_by_vehID_dict.get(vehicle_id)
+        if vehicle_info is None or vehicle_id not in agent_by_vehID_dict:
+            continue
+        if not vehicle_info.get_vehicle_comm_enabled_flag():
+            continue
+        if vehicle_info.get_arrival_flag():
+            continue
+
+        try:
+            current_edge_id = get_vehicle_road_id_cached(
+                vehicle_id,
+                step_cache=step_cache,
+            )
+        except Exception:
+            continue
+        if current_edge_id in shelter_edge_ids:
+            # 到着処理より前に通信を実行しているため、到着エッジ上の車両は除外する。
+            continue
+
+        shelter_id = vehicle_info.get_target_shelter()
+        if not shelter_id:
+            continue
+
+        eligible_vehicle_ids.append(vehicle_id)
+        shelter_id_by_vehicle_id[vehicle_id] = shelter_id
+
+    eligible_vehicle_ids_tuple = tuple(sorted(eligible_vehicle_ids))
+
+    # Phase 1: 直接取得情報を先に全車両分確定する。
+    for vehicle_id in eligible_vehicle_ids_tuple:
+        vehicle_info = vehInfo_by_vehID_dict[vehicle_id]
+        v2shelter_communication(
+            target_vehID=vehicle_id,
+            shelterID=shelter_id_by_vehicle_id[vehicle_id],
+            vehInfo_list=vehInfo_list,
+            shelter_list=shelter_list,
+            COMMUNICATION_RANGE=COMM_RANGE,
+            target_vehInfo=vehicle_info,
+            vehInfo_by_vehID_dict=vehInfo_by_vehID_dict,
+            step_cache=step_cache,
+            current_time=current_time,
+            communication_round=communication_round,
+        )
+
+    eligible_vehicle_id_set = set(eligible_vehicle_ids_tuple)
+    for vehicle_id in tsunami_detected_vehicle_ids:
+        if vehicle_id not in eligible_vehicle_id_set:
+            continue
+        record_direct_tsunami_precursor_info(
+            vehInfo_by_vehID_dict[vehicle_id],
+            detected_time=current_time,
+            communication_round=communication_round,
+            source_id=vehicle_id,
+        )
+
+    candidate_neighbors_by_vehicle_id = _build_candidate_neighbors(
+        eligible_vehicle_ids_tuple,
+        step_cache=step_cache,
+    )
+
+    # Phase 2/3: スナップショット計算と一括反映。
+    return execute_v2v_communication_round_traci(
+        active_vehicle_ids=eligible_vehicle_ids_tuple,
+        vehicle_info_by_id=vehInfo_by_vehID_dict,
+        communication_range=COMM_RANGE,
+        communication_mode=communication_mode,
+        communication_round=communication_round,
+        current_time=current_time,
+        candidate_neighbors_by_vehicle_id=(
+            candidate_neighbors_by_vehicle_id
+        ),
+        step_cache=step_cache,
+    )
+
 
 def control_vehicles():
     vehIDs = tuple(traci.vehicle.getIDList())
@@ -1202,6 +1488,20 @@ def control_vehicles():
     step_cache = create_step_cache(current_time=current_time)
 
     global NEW_VEHICLE_COUNT
+    global LAST_COMMUNICATION_ROUND_RESULT
+
+    # 改訂(B2): round 単位の通信は車両ループより前にラウンドごとに 1 回だけ行う(1-1-2 と同じ)。
+    if ROUND_BASED_COMMUNICATION and _is_interval_step(
+        current_time, COMMUNICATION_INTERVAL
+    ):
+        LAST_COMMUNICATION_ROUND_RESULT = process_communication_round(
+            active_vehicle_ids=vehIDs,
+            current_time=float(current_time),
+            step_cache=step_cache,
+        )
+
+    # 改訂(§3.3):自車の過去 N 秒の平均速度のための記録(own_recent のときだけ)
+    update_own_speed_tracker(vehIDs, float(current_time))
 
     for current_vehID in vehIDs:
         vehInfo_by_current_vehID: VehicleInfo | None = vehInfo_by_vehID_dict.get(current_vehID)
@@ -1267,9 +1567,10 @@ def control_vehicles():
                     slow_time=1.0,
                 )
 
-        # V2V / V2Shelter 通信
+        # V2V / V2Shelter 通信(legacy。round 単位の通信では上で実行済み)
         if (
-            vehInfo_by_current_vehID.get_vehicle_comm_enabled_flag()
+            not ROUND_BASED_COMMUNICATION
+            and vehInfo_by_current_vehID.get_vehicle_comm_enabled_flag()
             and not vehInfo_by_current_vehID.get_arrival_flag()
             and is_step_10
         ):
@@ -1329,7 +1630,10 @@ def control_vehicles():
                     )
                 )
             )<2:
-                    
+            if _REV.log_decisions and current_edgeID in PRE_X_DECISION_EDGES:
+                _log_decision({"kind": "pre_x_no_info", "veh": logical_vehicle_id,
+                               "edge": current_edgeID,
+                               "theta": float(agent_by_current_vehID.get_route_change_threshold())})
             continue
         # 改訂(B1): fix_origin_edge のとき E0 も含める(元は {"E1"})
         if current_edgeID in PRE_X_DECISION_EDGES:
@@ -1434,6 +1738,17 @@ def control_vehicles():
                     .get_route_change_threshold()
                 )
 
+                if _REV.log_decisions:
+                    _log_decision({
+                        "kind": "pre_x", "veh": logical_vehicle_id, "edge": current_edgeID,
+                        "info_time": latest_receive_time,
+                        "info": {"|".join(r): round(float((v or {}).get("avg_time", float("nan"))), 1)
+                                 for r, v in latest_route_info.items()},
+                        "cur_route": "|".join(current_route), "t_cur": current_route_avg_time,
+                        "alt_route": "|".join(alternative_route_edges), "t_alt": alternative_route_avg_time,
+                        "gain": time_gap, "theta": route_change_threshold,
+                        "approved": bool(time_gap > route_change_threshold),
+                    })
                 # 代替経路の時間短縮量が閾値以下なら変更しない
                 if time_gap <= route_change_threshold:
                     continue
@@ -1517,6 +1832,11 @@ def control_vehicles():
                         set_target_shelter(
                             alternative_shelter_id
                         )
+                    # 改訂(B4):Agent の入口と VehicleInfo も更新する
+                    _forward_target_update(
+                        agent_by_current_vehID, vehInfo_by_current_vehID,
+                        route_after, alternative_shelter_id,
+                    )
 
                     # 成功イベントとして記録
                     # この中でカウンタが自動更新される
@@ -1779,6 +2099,21 @@ def control_vehicles():
         should_follow = (
             follow_random_value < observation.effective_probability
         )
+        # 改訂(§9.3):同調の抽選を記録する(従わなかった場合も)
+        majority_log_extra = {
+            "n_rc": observation.rc_change_count,
+            "n_uturn": observation.uturn_change_count,
+            "n_eff": observation.effective_observation_count,
+            "p_eff": observation.effective_probability,
+            "random": follow_random_value,
+            "follow_mode": "best_maneuver",
+        }
+        if _REV.log_decisions:
+            _log_decision({
+                "kind": "majority_draw", "veh": logical_vehicle_id, "edge": current_edgeID,
+                "theta": float(agent_by_current_vehID.get_route_change_threshold()),
+                **majority_log_extra, "follow": bool(should_follow),
+            })
         if not should_follow:
             majority_bias_rejection_count_by_logical_vehicle_id[
                 logical_vehicle_id
@@ -1800,6 +2135,7 @@ def control_vehicles():
                 apply_normalcy_threshold=False,
                 debug=DEBUG_ROUTE_MANEUVER,
                 logical_vehicle_id=logical_vehicle_id,
+                log_extra=majority_log_extra,
             )
         except Exception as exc:
             _mark_failed_route_change(
@@ -1825,7 +2161,11 @@ def control_vehicles():
                 from_edge_id=current_edgeID,
                 target_shelter_id="",
                 route_before=_safe_get_route(current_vehID),
-                failure_reason="no executable route-change maneuver",
+                failure_reason=(
+                    "nonpositive gain"
+                    if majority_decision.has_candidate and _REV.majority_require_positive_gain
+                    else "no executable route-change maneuver"
+                ),
                 observed_event_ids=new_event_ids,
                 follow_random_value=follow_random_value,
             )
@@ -1973,6 +2313,21 @@ if __name__ == "__main__":
         f"end_simulation_time={END_SIMULATION_TIME}",
         f"save_raw={_REV.save_raw}",
         f"log_sections={_REV.log_sections}",
+        f"log_decisions={_REV.log_decisions}",
+        f"log_information={_REV.log_information}",
+        f"tcur_speed_mode={_REV.tcur_speed_mode}",
+        f"tcur_speed_window_s={_REV.tcur_speed_window_s}",
+        f"tcur_speed_min_history_s={_REV.tcur_speed_min_history_s}",
+        f"tcur_min_speed={_REV.tcur_min_speed}",
+        f"tcur_speed_since_x={_REV.tcur_speed_since_x}",
+        f"tcur_speed_since_signal={_REV.tcur_speed_since_signal}",
+        f"majority_follow_mode={_REV.majority_follow_mode}(1-1-4 は常に best_maneuver 相当)",
+        f"majority_require_positive_gain={_REV.majority_require_positive_gain}",
+        f"tls_layout={_REV.tls_layout}",
+        f"tls_green_s={_REV.tls_green_s}",
+        f"tls_yellow_s={_REV.tls_yellow_s}",
+        f"fix_forward_target_update={_REV.fix_forward_target_update}",
+        f"sumo_cfg={SUMO_CFG.name}",
     )
 
     random.seed(RANDOM_SEED)
@@ -2043,6 +2398,10 @@ if __name__ == "__main__":
                 # traceGetters=False,
 
                 )
+    # 改訂(§11):信号を X・Y・Z だけにした net の秒数を設定する
+    if _REV.tls_layout == "paper_xyz":
+        from evacsim.sim.paper_tls import apply_paper_tls
+        apply_paper_tls(PAPER_TLS_IDS, _REV.tls_green_s, _REV.tls_yellow_s)
     # 改訂: 車両の最高速度(原稿 Table 1)。全車両が DEFAULT_VEHTYPE で生成される
     if _REV.vehicle_max_speed is not None:
         traci.vehicletype.setMaxSpeed("DEFAULT_VEHTYPE", float(_REV.vehicle_max_speed))

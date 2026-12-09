@@ -57,6 +57,9 @@ def analyze_run(run_dir: Path) -> dict:
     noinfo = set()
     uturns = []
     timeline = defaultdict(list)
+    draws, majority = [], []          # 改訂(§9.3)
+    postx_v = defaultdict(list)       # 改訂(§3.4):T_cur の速度の出どころ
+    postx_gain = []
     for d in recs:
         theta.setdefault(d["veh"], d.get("theta"))
         if d["kind"] == "pre_x":
@@ -69,6 +72,17 @@ def analyze_run(run_dir: Path) -> dict:
         elif d["kind"] == "post_x" and d.get("approved") and d.get("candidates"):
             if d["candidates"][0]["type"] == "uturn":
                 uturns.append(d)
+        elif d["kind"] == "majority_draw":
+            draws.append(d)
+        elif d["kind"] == "post_x_majority" and d.get("note") is None:
+            majority.append(d)
+        elif d["kind"] == "post_x_majority":       # legacy_uturn の記録用の評価
+            majority.append(d)
+        if d["kind"] == "post_x":
+            if d.get("v_source"):
+                postx_v[d["v_source"]].append(d.get("v_used"))
+            if d.get("candidates"):
+                postx_gain.append(d.get("gain"))
     changed = [next(x for x in v if x["approved"]) for v in pre.values() if any(x["approved"] for x in v)]
     kept = [v[-1] for v in pre.values() if not any(x["approved"] for x in v)]
     return {
@@ -86,6 +100,14 @@ def analyze_run(run_dir: Path) -> dict:
         "uturn_gain": [x["gain"] for x in uturns],
         "uturn_theta": [x["theta"] for x in uturns],
         "uturn_theta_negative": sum(1 for x in uturns if x["theta"] < 0),
+        "majority_draws": len(draws),
+        "majority_follow": sum(1 for x in draws if x.get("follow")),
+        "majority_gain": [x.get("gain") for x in majority if x.get("candidates")],
+        "majority_nonpos": sum(1 for x in majority if x.get("candidates") and (x.get("gain") or 0) <= 0),
+        "majority_forward": sum(1 for x in majority if x.get("maneuver") == "forward_reroute"),
+        "postx_gain": postx_gain,
+        "postx_v_used": [v for vs in postx_v.values() for v in vs],
+        "postx_v_source": {k: len(v) for k, v in postx_v.items()},
         "timeline": timeline,
     }
 
@@ -125,6 +147,19 @@ def main() -> int:
             "uturn_gain_median": med(cat("uturn_gain")),
             "uturn_theta_median": med(cat("uturn_theta")),
             "uturn_theta_negative_total": sum(r["uturn_theta_negative"] for r in rs),
+            # 改訂(§9.6):同調で従った判断のうち、短縮時間 ≤ 0(損な変更)の割合
+            "majority_draws_per_run": mean([r["majority_draws"] for r in rs]),
+            "majority_follow_per_run": mean([r["majority_follow"] for r in rs]),
+            "majority_gain_median": med(cat("majority_gain")),
+            "majority_nonpositive_share": (round(sum(r["majority_nonpos"] for r in rs)
+                                                 / max(1, len(cat("majority_gain"))), 3)
+                                           if cat("majority_gain") else None),
+            "majority_forward_total": sum(r["majority_forward"] for r in rs),
+            # 改訂(§3.4):分岐後の判断の短縮時間と T_cur の速度
+            "postx_gain_median": med(cat("postx_gain")),
+            "postx_v_used_median": med(cat("postx_v_used")),
+            "postx_v_source": json.dumps({k: sum(r["postx_v_source"].get(k, 0) for r in rs)
+                                          for k in sorted({k for r in rs for k in r["postx_v_source"]})}),
         })
         bins = defaultdict(list)
         for r in rs:
@@ -159,6 +194,14 @@ def main() -> int:
             f"{s['prex_kept_gain_median']} / {s['prex_kept_theta_median']} | {s['prex_info_age_median']} s | "
             f"{s['uturn_per_run']} | {s['uturn_gain_median']} / {s['uturn_theta_median']} | "
             f"{s['theta_negative_per_run']} |")
+    lines += ["", "## 同調と分岐後の判断(改訂 12/10)", "",
+              "| 条件 | 版 | 同調の抽選 | 従った | 従った判断の短縮(中央値) | 短縮 ≤ 0 の割合 | 前方変更 | 分岐後の短縮(中央値) | T_cur の速度(中央値) | 速度の出どころ |",
+              "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for s in summary:
+        lines.append(
+            f"| {s['condition']} | {s['variant']} | {s['majority_draws_per_run']} | {s['majority_follow_per_run']} | "
+            f"{s['majority_gain_median']} | {s['majority_nonpositive_share']} | {s['majority_forward_total']} | "
+            f"{s['postx_gain_median']} | {s['postx_v_used_median']} | {s['postx_v_source']} |")
     lines += ["", "- 分岐前の判断:経路 A の平均 − 経路 B の平均(短縮)> θ なら経路 B へ。U ターン:T_cur − U ターンの見積もり > θ。",
               "- 見送り時 = 分岐前で表を持って判断したが一度も変えなかった車の、最後の判断の値。",
               f"- 時刻ごとの表の値は decisions_timeline.csv({TIME_BIN} s ごと)。"]

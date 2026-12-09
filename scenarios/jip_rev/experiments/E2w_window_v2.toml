@@ -1,0 +1,200 @@
+# E2w-v2:システム側の時間窓の効果(v2 の修正一式で E2w をやり直す)
+#   構成   : 2 経路 (1-1-2)
+#   条件   : μθ = 50 / 150 s(σθ = 100、0 で切った切断正規分布)、P = 0.10(本実験の格子と同じ定義)
+#   平均   : cum = 累積平均 / w200・w300・w600 = 直近 W 秒の到着(窓内が 3 台未満なら直近 3 台まで広げる)
+#   版     : {only,dtn}_{cum,w200,w300,w600} = 8 版。違いは通信方式と平均の取り方だけ
+#   修正   : v2 の修正一式(T_cur 自車 60 s・信号ごとに窓を切る、同調 best_maneuver、信号 X・Y・Z、B4)、9 m/s、終了 4,000 s
+#   回数   : 2 条件 × 8 版 × シード 1–10 = 160 回
+name = "E2w-window-v2"
+description = "時間窓の効果: cum / W=200,300,600 s × V2V only / DTN、v2 の修正一式"
+seed_start = 1
+seed_end = 10
+early_rate = 1.0
+v2v_rate = 1.0
+layouts = ["1-1-2"]
+aggregator = "aggregate_e2.py"
+
+[conditions.mu050_p010]
+config = "scenarios/JIP/configs/rev_e4h_ext/config_e4h_mu050_p010.toml"
+expect = { active_route_change_threshold_center = 50.0, active_route_change_threshold_spread = 100.0, p_follow = 0.1 }
+
+[conditions.mu150_p010]
+config = "scenarios/JIP/configs/config_scenario_1.toml"
+expect = { active_route_change_threshold_center = 150.0, active_route_change_threshold_spread = 100.0, p_follow = 0.1 }
+
+[variants.only_cum]
+communication_mode = "v2v_only"
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+end_simulation_time = 4000
+save_raw = true
+log_information = true
+log_decisions = true
+tcur_speed_mode = "own_recent"
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true
+tcur_speed_since_signal = true
+majority_follow_mode = "best_maneuver"
+tls_layout = "paper_xyz"
+fix_forward_target_update = true
+theta_truncate_min = 0.0
+
+[variants.dtn_cum]
+communication_mode = "v2v_dtn"
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+end_simulation_time = 4000
+save_raw = true
+log_information = true
+log_decisions = true
+tcur_speed_mode = "own_recent"
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true
+tcur_speed_since_signal = true
+majority_follow_mode = "best_maneuver"
+tls_layout = "paper_xyz"
+fix_forward_target_update = true
+theta_truncate_min = 0.0
+
+[variants.only_w200]
+communication_mode = "v2v_only"
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+end_simulation_time = 4000
+save_raw = true
+log_information = true
+log_decisions = true
+avg_window_s = 200.0
+avg_window_min_samples = 3
+tcur_speed_mode = "own_recent"
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true
+tcur_speed_since_signal = true
+majority_follow_mode = "best_maneuver"
+tls_layout = "paper_xyz"
+fix_forward_target_update = true
+theta_truncate_min = 0.0
+
+[variants.dtn_w200]
+communication_mode = "v2v_dtn"
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+end_simulation_time = 4000
+save_raw = true
+log_information = true
+log_decisions = true
+avg_window_s = 200.0
+avg_window_min_samples = 3
+tcur_speed_mode = "own_recent"
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true
+tcur_speed_since_signal = true
+majority_follow_mode = "best_maneuver"
+tls_layout = "paper_xyz"
+fix_forward_target_update = true
+theta_truncate_min = 0.0
+
+[variants.only_w300]
+communication_mode = "v2v_only"
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+end_simulation_time = 4000
+save_raw = true
+log_information = true
+log_decisions = true
+avg_window_s = 300.0
+avg_window_min_samples = 3
+tcur_speed_mode = "own_recent"
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true
+tcur_speed_since_signal = true
+majority_follow_mode = "best_maneuver"
+tls_layout = "paper_xyz"
+fix_forward_target_update = true
+theta_truncate_min = 0.0
+
+[variants.dtn_w300]
+communication_mode = "v2v_dtn"
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+end_simulation_time = 4000
+save_raw = true
+log_information = true
+log_decisions = true
+avg_window_s = 300.0
+avg_window_min_samples = 3
+tcur_speed_mode = "own_recent"
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true
+tcur_speed_since_signal = true
+majority_follow_mode = "best_maneuver"
+tls_layout = "paper_xyz"
+fix_forward_target_update = true
+theta_truncate_min = 0.0
+
+[variants.only_w600]
+communication_mode = "v2v_only"
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+end_simulation_time = 4000
+save_raw = true
+log_information = true
+log_decisions = true
+avg_window_s = 600.0
+avg_window_min_samples = 3
+tcur_speed_mode = "own_recent"
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true
+tcur_speed_since_signal = true
+majority_follow_mode = "best_maneuver"
+tls_layout = "paper_xyz"
+fix_forward_target_update = true
+theta_truncate_min = 0.0
+
+[variants.dtn_w600]
+communication_mode = "v2v_dtn"
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+end_simulation_time = 4000
+save_raw = true
+log_information = true
+log_decisions = true
+avg_window_s = 600.0
+avg_window_min_samples = 3
+tcur_speed_mode = "own_recent"
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true
+tcur_speed_since_signal = true
+majority_follow_mode = "best_maneuver"
+tls_layout = "paper_xyz"
+fix_forward_target_update = true
+theta_truncate_min = 0.0
+
+# 比べる組:各 W で V2V only → DTN、DTN で累積 → 各 W
+[compare]
+pairs = [["only_cum", "dtn_cum"], ["only_w200", "dtn_w200"], ["only_w300", "dtn_w300"], ["only_w600", "dtn_w600"], ["dtn_cum", "dtn_w200"], ["dtn_cum", "dtn_w300"], ["dtn_cum", "dtn_w600"]]
+labels = { only_cum = "V2V only (cumulative)", dtn_cum = "DTN (cumulative)", only_w200 = "V2V only (W=200 s)", dtn_w200 = "DTN (W=200 s)", only_w300 = "V2V only (W=300 s)", dtn_w300 = "DTN (W=300 s)", only_w600 = "V2V only (W=600 s)", dtn_w600 = "DTN (W=600 s)" }

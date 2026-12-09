@@ -1,0 +1,109 @@
+# E5b:B4(前方変更の後に目的の入口を更新する)の有無の比較(IMPL_TCUR_OWN_SPEED.md §5 の 2b、§12.5 の 4)
+#   条件 : μθ = 150 s × P = 0.10 / 0.30 = 2 条件
+#   版   : {V2V only, DTN} × fix_forward_target_update = false / true(ほかは v2 の修正一式)
+#   回数 : 2 × 4 × シード 1–10 = 80 回
+#   見るもの: 条件ごとに DTN − V2V only の完了時刻・平均到着の差を false / true で並べる
+name = "E5b-b4"
+description = "比較: B4 の修正なし / あり(2 経路、μθ 150 × P 0.10/0.30、V2V only / DTN)"
+seed_start = 1
+seed_end = 10
+early_rate = 1.0
+v2v_rate = 1.0
+layouts = ["1-1-2"]
+aggregator = "aggregate_e2.py"
+
+[conditions.mu150_p010]
+config = "scenarios/JIP/configs/config_scenario_1.toml"
+expect = { active_route_change_threshold_center = 150.0, active_route_change_threshold_spread = 100.0, p_follow = 0.1 }
+
+[conditions.mu150_p030]
+config = "scenarios/JIP/configs/config_scenario_21.toml"
+expect = { active_route_change_threshold_center = 150.0, active_route_change_threshold_spread = 100.0, p_follow = 0.3 }
+
+[variants.only_b4off]
+communication_mode = "v2v_only"
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+end_simulation_time = 4000
+save_raw = true
+log_information = true
+log_decisions = true
+tcur_speed_mode = "own_recent"          # 12/10:T_cur は自車の過去 N 秒の平均速度(§1〜§8)
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true             # 12/10:窓は X を過ぎてから(X の信号待ちを T_cur に入れない)
+tcur_speed_since_signal = true        # 12/10:窓は最後に信号(X・Y・Z)を過ぎてから(直前の信号での減速を入れない)
+majority_follow_mode = "best_maneuver"  # 12/10:同調は 4 経路と同じ規則(§10)
+tls_layout = "paper_xyz"                # 12/10:信号は X・Y・Z だけ(§11)。青 35・黄 8
+fix_forward_target_update = false        # 12/10:B4(§12)
+
+[variants.dtn_b4off]
+communication_mode = "v2v_dtn"
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+end_simulation_time = 4000
+save_raw = true
+log_information = true
+log_decisions = true
+tcur_speed_mode = "own_recent"          # 12/10:T_cur は自車の過去 N 秒の平均速度(§1〜§8)
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true             # 12/10:窓は X を過ぎてから(X の信号待ちを T_cur に入れない)
+tcur_speed_since_signal = true        # 12/10:窓は最後に信号(X・Y・Z)を過ぎてから(直前の信号での減速を入れない)
+majority_follow_mode = "best_maneuver"  # 12/10:同調は 4 経路と同じ規則(§10)
+tls_layout = "paper_xyz"                # 12/10:信号は X・Y・Z だけ(§11)。青 35・黄 8
+fix_forward_target_update = false        # 12/10:B4(§12)
+
+[variants.only_b4on]
+communication_mode = "v2v_only"
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+end_simulation_time = 4000
+save_raw = true
+log_information = true
+log_decisions = true
+tcur_speed_mode = "own_recent"          # 12/10:T_cur は自車の過去 N 秒の平均速度(§1〜§8)
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true             # 12/10:窓は X を過ぎてから(X の信号待ちを T_cur に入れない)
+tcur_speed_since_signal = true        # 12/10:窓は最後に信号(X・Y・Z)を過ぎてから(直前の信号での減速を入れない)
+majority_follow_mode = "best_maneuver"  # 12/10:同調は 4 経路と同じ規則(§10)
+tls_layout = "paper_xyz"                # 12/10:信号は X・Y・Z だけ(§11)。青 35・黄 8
+fix_forward_target_update = true        # 12/10:B4(§12)
+
+[variants.dtn_b4on]
+communication_mode = "v2v_dtn"
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+end_simulation_time = 4000
+save_raw = true
+log_information = true
+log_decisions = true
+tcur_speed_mode = "own_recent"          # 12/10:T_cur は自車の過去 N 秒の平均速度(§1〜§8)
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true             # 12/10:窓は X を過ぎてから(X の信号待ちを T_cur に入れない)
+tcur_speed_since_signal = true        # 12/10:窓は最後に信号(X・Y・Z)を過ぎてから(直前の信号での減速を入れない)
+majority_follow_mode = "best_maneuver"  # 12/10:同調は 4 経路と同じ規則(§10)
+tls_layout = "paper_xyz"                # 12/10:信号は X・Y・Z だけ(§11)。青 35・黄 8
+fix_forward_target_update = true        # 12/10:B4(§12)
+
+[compare]
+pairs = [["only_b4off", "dtn_b4off"], ["only_b4on", "dtn_b4on"]]
+labels = { only_b4off = "V2V only (B4 off)", dtn_b4off = "Vehicular DTN (B4 off)", only_b4on = "V2V only (B4 on)", dtn_b4on = "Vehicular DTN (B4 on)" }

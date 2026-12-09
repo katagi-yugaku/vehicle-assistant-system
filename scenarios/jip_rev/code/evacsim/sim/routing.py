@@ -22,6 +22,7 @@ ensure_sumo_tools_on_path()
 
 import traci
 import math
+from collections import deque
 from evacsim.maps.edge_utils import (
     get_opposite_edgeID_by_edgeID,
     is_has_middle_edge,
@@ -60,6 +61,138 @@ UTURN_REQUIRE_OPPOSITE_EDGE: bool = False
 ALTERNATIVE_FROM_TABLE: bool = False
 # 改訂(log_decisions): 判断の記録先。None なら何もしない(結果は変えない)。
 DECISION_LOGGER = None
+
+# 改訂(2026-12-10、revision/IMPL_TCUR_OWN_SPEED.md §1〜§8):分岐後の T_cur に使う速度。
+#   "edge_last_step"(元):今いる edge の直前 1 ステップの全車平均速度
+#   "own_recent":自車の過去 TCUR_SPEED_WINDOW_S 秒の平均速度(原稿 3.3 節)
+TCUR_SPEED_MODE: str = "edge_last_step"
+TCUR_SPEED_WINDOW_S: float = 60.0
+TCUR_SPEED_MIN_HISTORY_S: float = 10.0
+# 改訂(12/10 追加、要決定):True のとき、自車の平均速度の窓を「分岐(X)を過ぎてから」に限る。
+# X の信号待ち・手前の渋滞の時間を、分岐後の経路の T_cur に持ち込まないため。既定 False(§2 のまま)。
+TCUR_SPEED_SINCE_X: bool = False
+TCUR_PRE_X_EDGES: frozenset = frozenset({"E0", "E1", "E20"})
+POST_X_ENTRY_TIME: dict = {}
+# 改訂(12/10 追加):True のとき、自車の平均速度の窓を「最後に信号交差点を通過してから」に限る。
+# 直前の信号での停止・減速を、その先の経路の T_cur に持ち込まないため(X に限らず Y・Z も)。
+TCUR_SPEED_SINCE_SIGNAL: bool = False
+_TLS_INCOMING_EDGES: Optional[frozenset] = None
+_LAST_ROAD: dict = {}
+SIGNAL_PASS_TIME: dict = {}
+
+
+def _tls_incoming_edges() -> frozenset:
+    """信号が制御する動きの流入 edge(net から 1 回だけ読む)。"""
+    global _TLS_INCOMING_EDGES
+    if _TLS_INCOMING_EDGES is None:
+        edges = set()
+        for tls in traci.trafficlight.getIDList():
+            for links in traci.trafficlight.getControlledLinks(tls):
+                for in_lane, _out, _via in links:
+                    edges.add(in_lane.rsplit("_", 1)[0])
+        _TLS_INCOMING_EDGES = frozenset(edges)
+    return _TLS_INCOMING_EDGES
+# 改訂(§9、案 B):同調で従う場合も、最短候補の短縮時間 > 0 のときだけ承認する。既定 False は元の動作。
+MAJORITY_REQUIRE_POSITIVE_GAIN: bool = False
+
+
+class OwnSpeedTracker:
+    """車ごとの (時刻, 生成からの走行距離) を持ち、過去 N 秒の平均速度を返す。traci に依存しない。"""
+
+    def __init__(self) -> None:
+        self._hist: dict[str, "deque[tuple[float, float]]"] = {}
+
+    def record(self, veh_id: str, t: float, distance: float, keep_s: float) -> None:
+        dq = self._hist.get(veh_id)
+        if dq is None:
+            dq = deque()
+            self._hist[veh_id] = dq
+        dq.append((float(t), float(distance)))
+        while dq and dq[0][0] < t - keep_s:
+            dq.popleft()
+
+    def forget_missing(self, active_ids) -> None:
+        active = set(active_ids)
+        for vid in [v for v in self._hist if v not in active]:
+            del self._hist[vid]
+
+    def speed(self, veh_id: str, t: float, window_s: float, min_history_s: float, t_from=None):
+        """(速度 or None, 使った窓の長さ)。記録が min_history_s 未満なら速度は None。
+        t_from を与えると、窓の始まりをその時刻より前にしない。"""
+        dq = self._hist.get(veh_id)
+        if not dq:
+            return None, 0.0
+        start = t - window_s if t_from is None else max(t - window_s, float(t_from))
+        t_ref, d_ref = None, None
+        for tt, dd in dq:
+            if tt >= start:
+                t_ref, d_ref = tt, dd
+                break
+        if t_ref is None:
+            return None, 0.0
+        t_now, d_now = dq[-1]
+        span = t_now - t_ref
+        if span < min_history_s or span <= 0:
+            return None, span
+        return max(0.0, (d_now - d_ref) / span), span
+
+    def __len__(self) -> int:
+        return len(self._hist)
+
+
+OWN_SPEED_TRACKER = OwnSpeedTracker()
+
+
+def update_own_speed_tracker(veh_ids, current_time: float) -> None:
+    """runner が毎ステップ呼ぶ。own_recent のときだけ記録する(既定では何もしない)。"""
+    if TCUR_SPEED_MODE != "own_recent":
+        return
+    keep = TCUR_SPEED_WINDOW_S + 1.0
+    for vid in veh_ids:
+        try:
+            dist = float(traci.vehicle.getDistance(vid))
+        except Exception:
+            continue
+        OWN_SPEED_TRACKER.record(vid, float(current_time), dist, keep)
+        if TCUR_SPEED_SINCE_X and vid not in POST_X_ENTRY_TIME:
+            try:
+                road = traci.vehicle.getRoadID(vid)
+            except Exception:
+                road = ""
+            if road and not road.startswith(":") and road not in TCUR_PRE_X_EDGES:
+                POST_X_ENTRY_TIME[vid] = float(current_time)
+    if TCUR_SPEED_SINCE_SIGNAL:
+        tls_in = _tls_incoming_edges()
+        for vid in veh_ids:
+            try:
+                road = traci.vehicle.getRoadID(vid)
+            except Exception:
+                continue
+            if not road or road.startswith(":"):
+                continue   # 交差点内は直前の通常の edge のまま扱う
+            prev = _LAST_ROAD.get(vid)
+            if prev is not None and prev != road and prev in tls_in:
+                SIGNAL_PASS_TIME[vid] = float(current_time)   # 信号の流入 edge から出た
+            _LAST_ROAD[vid] = road
+        active = set(veh_ids)
+        for dct in (_LAST_ROAD, SIGNAL_PASS_TIME):
+            for vid in [v for v in dct if v not in active]:
+                del dct[vid]
+    OWN_SPEED_TRACKER.forget_missing(veh_ids)
+    if TCUR_SPEED_SINCE_X:
+        active = set(veh_ids)
+        for vid in [v for v in POST_X_ENTRY_TIME if v not in active]:
+            del POST_X_ENTRY_TIME[vid]
+
+
+def get_own_recent_speed(veh_id: str, current_time: float):
+    t_from = None
+    if TCUR_SPEED_SINCE_X:
+        t_from = POST_X_ENTRY_TIME.get(veh_id, float("inf"))   # まだ X を過ぎていなければ記録なし扱い
+    if TCUR_SPEED_SINCE_SIGNAL and veh_id in SIGNAL_PASS_TIME:
+        t_from = max(t_from if t_from is not None else -float("inf"), SIGNAL_PASS_TIME[veh_id])
+    return OWN_SPEED_TRACKER.speed(veh_id, float(current_time), TCUR_SPEED_WINDOW_S,
+                                   TCUR_SPEED_MIN_HISTORY_S, t_from=t_from)
 ORIGIN_EDGE_ID: str = "E0"
 
 V2V_PREFIX_INITIAL_COMMON_PREFIX = ("E0", "E1", "E20")
@@ -2169,6 +2302,9 @@ class CurrentRouteEstimate:
 
     remaining_distance: float = float("inf")
     current_speed: float = FREE_FLOW_SPEED
+    speed_source: str = ""
+    speed_window_used: float = 0.0
+    edge_speed: float = float("nan")
 
 
 @dataclass(frozen=True)
@@ -2234,6 +2370,9 @@ class RouteManeuverDecision:
             return False
         if self.apply_normalcy_threshold:
             return self.threshold_exceeded
+        if MAJORITY_REQUIRE_POSITIVE_GAIN:
+            # 改訂(§9、案 B):同調で従う場合も、短縮時間が正のときだけ実行する
+            return math.isfinite(self.time_gain) and self.time_gain > 0.0
         return True
 
     @property
@@ -2464,12 +2603,39 @@ def _estimate_current_route_time(
         dprint(f"failed to calculate current remaining distance: {exc}")
         remaining_distance = float("inf")
 
-    current_speed = _get_current_speed(
-        current_edge_id=current_edge_id,
-        veh_info=veh_info,
-        agent=agent,
-        dprint=dprint,
-    )
+    speed_source = "edge_last_step"
+    speed_window_used = 0.0
+    if TCUR_SPEED_MODE == "own_recent" and veh_info.get_vehicle_comm_enabled_flag():
+        # 改訂(§2):自車の過去 N 秒の平均速度。記録が短ければ自由流、下限は MIN_ROUTE_EVALUATION_SPEED
+        try:
+            now = float(traci.simulation.getTime())
+        except Exception:
+            now = float("nan")
+        own_speed, speed_window_used = get_own_recent_speed(veh_id, now)
+        if own_speed is None or not math.isfinite(own_speed):
+            current_speed = FREE_FLOW_SPEED
+            speed_source = "own_recent_short_history"
+        elif own_speed < MIN_ROUTE_EVALUATION_SPEED:
+            current_speed = MIN_ROUTE_EVALUATION_SPEED
+            speed_source = "floor"
+        else:
+            current_speed = own_speed
+            speed_source = "own_recent"
+    else:
+        current_speed = _get_current_speed(
+            current_edge_id=current_edge_id,
+            veh_info=veh_info,
+            agent=agent,
+            dprint=dprint,
+        )
+        if not veh_info.get_vehicle_comm_enabled_flag():
+            speed_source = "free_flow"
+    edge_speed = float("nan")
+    if DECISION_LOGGER is not None:
+        try:  # 記録用(読み取りのみ。判断には使わない)
+            edge_speed = float(traci.edge.getLastStepMeanSpeed(current_edge_id))
+        except Exception:
+            pass
     estimated_time = (
         remaining_distance / current_speed
         if math.isfinite(remaining_distance) and remaining_distance >= 0.0
@@ -2494,6 +2660,9 @@ def _estimate_current_route_time(
         current_edge_index=current_edge_index,
         remaining_distance=remaining_distance,
         current_speed=current_speed,
+        speed_source=speed_source,
+        speed_window_used=speed_window_used,
+        edge_speed=edge_speed,
     )
 
 
@@ -3314,6 +3483,7 @@ def evaluate_route_maneuver_decision(
     apply_normalcy_threshold: bool,
     debug: bool = False,
     logical_vehicle_id: Optional[str] = None,
+    log_extra: Optional[dict] = None,
 ) -> RouteManeuverDecision:
     """
     順方向変更とUターンを同じ秒単位で評価する。
@@ -3446,7 +3616,21 @@ def evaluate_route_maneuver_decision(
                 "gain": time_gain,
                 "theta": threshold,
                 "approved": bool(best_candidate is not None and
-                                 (threshold_exceeded or not apply_normalcy_threshold)),
+                                 (threshold_exceeded if apply_normalcy_threshold else
+                                  ((not MAJORITY_REQUIRE_POSITIVE_GAIN) or
+                                   (math.isfinite(time_gain) and time_gain > 0.0)))),
+                # 改訂(§3.4・§9.3):T_cur の内訳と選んだ候補
+                "remaining_distance": current_route.remaining_distance,
+                "v_used": current_route.current_speed,
+                "v_source": current_route.speed_source,
+                "v_window": current_route.speed_window_used,
+                "v_edge": current_route.edge_speed,
+                "maneuver": best_candidate.maneuver_type if best_candidate is not None else None,
+                "best_shelter": best_candidate.shelter_id if best_candidate is not None else None,
+                "best_edge": best_candidate.edge_id if best_candidate is not None else None,
+                "veh_target": agent.get_target_shelter(),
+                "t_best": best_candidate.best_time if best_candidate is not None else None,
+                **(log_extra or {}),
             })
         except Exception as exc:  # 記録の失敗で判断を止めない
             print(f"[DECISION_LOG_WARNING] {exc}")
@@ -3519,3 +3703,34 @@ def get_best_route_maneuver_without_threshold(
         debug=debug,
     )
     return decision.to_legacy_tuple()
+
+
+# =========================
+# 改訂(B4、revision/IMPL_TCUR_OWN_SPEED.md §12):前方変更の後に目的の入口を更新する
+# =========================
+SHELTER_BY_ENTRANCE_EDGE: dict[str, str] = {"E16": "ShelterA_1", "E13": "ShelterA_2"}
+
+
+def update_target_after_forward_change(agent, veh_info, route_after, expected_shelter_id=None) -> tuple[str, str]:
+    """変更後の経路の終点から入口と避難所を決め、Agent と VehicleInfo の 4 項目を書き換える。
+
+    判断で使った避難所 ID(expected_shelter_id)とずれていたら止める。
+    戻り値:(新しい避難所 ID, 新しい入口の edge)
+    """
+    route_after = tuple(route_after or ())
+    if not route_after:
+        raise RuntimeError("update_target_after_forward_change: empty route_after")
+    entrance = route_after[-1]
+    shelter_id = SHELTER_BY_ENTRANCE_EDGE.get(entrance)
+    if shelter_id is None:
+        raise RuntimeError(f"update_target_after_forward_change: unknown entrance edge {entrance!r}")
+    if expected_shelter_id and expected_shelter_id != shelter_id:
+        raise RuntimeError(
+            f"update_target_after_forward_change: shelter mismatch decided={expected_shelter_id} "
+            f"route_end={entrance}->{shelter_id}")
+    agent.set_target_shelter(shelter_id)
+    agent.set_near_edgeID_by_target_shelter(entrance)
+    if veh_info is not None:
+        veh_info.set_target_shelter(shelter_id)
+        veh_info.set_edgeID_connect_target_shelter(entrance)
+    return shelter_id, entrance

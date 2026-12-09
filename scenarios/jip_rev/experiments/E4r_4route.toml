@@ -1,0 +1,206 @@
+# E4r:4 経路(1-1-4)での V2V only / Vehicular DTN の比較。条件は 1-1-2 の結果から選ぶ
+#   条件   : 1-1-2 と同じ 35 条件(μθ = 50〜350 × P = 0.10〜0.30、θ は 0 で切断)をすべて定義してある。
+#            投入時に --conditions で選ぶ(例:差が大きかった 2〜3 セル + 差がなかった 1 セル)
+#   版     : v2v_only / v2v_dtn(v2 の修正一式。4 経路は fix_pre_x_alternatives も on)
+#   回数   : 選んだ条件数 × 2 × シード 1–50(4 条件なら 400 回)
+#   注意   : 4 経路は分岐後に前方変更で逃げられるので U ターンがほぼ起きず、X より手前(E0/E1)へ情報を運ぶ車がいない。
+#            round 単位の通信(V2V only / DTN)では分岐前で表を持つ車が 0 台になる(12/10 のシード 1 で確認)。
+#            両方式の差は分岐後の判断だけに出る。
+name = "E4r-4route"
+description = "4 経路: V2V only / DTN(1-1-2 の結果から選んだ条件)"
+seed_start = 1
+seed_end = 50
+early_rate = 1.0
+v2v_rate = 1.0
+layouts = ["1-1-4"]
+aggregator = "aggregate_e2.py"
+
+[conditions.mu150_p010]
+config = "scenarios/JIP/configs/config_scenario_1.toml"
+expect = { active_route_change_threshold_center = 150.0, active_route_change_threshold_spread = 100.0, p_follow = 0.1 }
+
+[conditions.mu200_p010]
+config = "scenarios/JIP/configs/config_scenario_2.toml"
+expect = { active_route_change_threshold_center = 200.0, active_route_change_threshold_spread = 100.0, p_follow = 0.1 }
+
+[conditions.mu250_p010]
+config = "scenarios/JIP/configs/config_scenario_3.toml"
+expect = { active_route_change_threshold_center = 250.0, active_route_change_threshold_spread = 100.0, p_follow = 0.1 }
+
+[conditions.mu300_p010]
+config = "scenarios/JIP/configs/config_scenario_4.toml"
+expect = { active_route_change_threshold_center = 300.0, active_route_change_threshold_spread = 100.0, p_follow = 0.1 }
+
+[conditions.mu350_p010]
+config = "scenarios/JIP/configs/config_scenario_5.toml"
+expect = { active_route_change_threshold_center = 350.0, active_route_change_threshold_spread = 100.0, p_follow = 0.1 }
+
+[conditions.mu150_p015]
+config = "scenarios/JIP/configs/config_scenario_6.toml"
+expect = { active_route_change_threshold_center = 150.0, active_route_change_threshold_spread = 100.0, p_follow = 0.15 }
+
+[conditions.mu200_p015]
+config = "scenarios/JIP/configs/config_scenario_7.toml"
+expect = { active_route_change_threshold_center = 200.0, active_route_change_threshold_spread = 100.0, p_follow = 0.15 }
+
+[conditions.mu250_p015]
+config = "scenarios/JIP/configs/config_scenario_8.toml"
+expect = { active_route_change_threshold_center = 250.0, active_route_change_threshold_spread = 100.0, p_follow = 0.15 }
+
+[conditions.mu300_p015]
+config = "scenarios/JIP/configs/config_scenario_9.toml"
+expect = { active_route_change_threshold_center = 300.0, active_route_change_threshold_spread = 100.0, p_follow = 0.15 }
+
+[conditions.mu350_p015]
+config = "scenarios/JIP/configs/config_scenario_10.toml"
+expect = { active_route_change_threshold_center = 350.0, active_route_change_threshold_spread = 100.0, p_follow = 0.15 }
+
+[conditions.mu150_p020]
+config = "scenarios/JIP/configs/config_scenario_11.toml"
+expect = { active_route_change_threshold_center = 150.0, active_route_change_threshold_spread = 100.0, p_follow = 0.2 }
+
+[conditions.mu200_p020]
+config = "scenarios/JIP/configs/config_scenario_12.toml"
+expect = { active_route_change_threshold_center = 200.0, active_route_change_threshold_spread = 100.0, p_follow = 0.2 }
+
+[conditions.mu250_p020]
+config = "scenarios/JIP/configs/config_scenario_13.toml"
+expect = { active_route_change_threshold_center = 250.0, active_route_change_threshold_spread = 100.0, p_follow = 0.2 }
+
+[conditions.mu300_p020]
+config = "scenarios/JIP/configs/config_scenario_14.toml"
+expect = { active_route_change_threshold_center = 300.0, active_route_change_threshold_spread = 100.0, p_follow = 0.2 }
+
+[conditions.mu350_p020]
+config = "scenarios/JIP/configs/config_scenario_15.toml"
+expect = { active_route_change_threshold_center = 350.0, active_route_change_threshold_spread = 100.0, p_follow = 0.2 }
+
+[conditions.mu150_p025]
+config = "scenarios/JIP/configs/config_scenario_16.toml"
+expect = { active_route_change_threshold_center = 150.0, active_route_change_threshold_spread = 100.0, p_follow = 0.25 }
+
+[conditions.mu200_p025]
+config = "scenarios/JIP/configs/config_scenario_17.toml"
+expect = { active_route_change_threshold_center = 200.0, active_route_change_threshold_spread = 100.0, p_follow = 0.25 }
+
+[conditions.mu250_p025]
+config = "scenarios/JIP/configs/config_scenario_18.toml"
+expect = { active_route_change_threshold_center = 250.0, active_route_change_threshold_spread = 100.0, p_follow = 0.25 }
+
+[conditions.mu300_p025]
+config = "scenarios/JIP/configs/config_scenario_19.toml"
+expect = { active_route_change_threshold_center = 300.0, active_route_change_threshold_spread = 100.0, p_follow = 0.25 }
+
+[conditions.mu350_p025]
+config = "scenarios/JIP/configs/config_scenario_20.toml"
+expect = { active_route_change_threshold_center = 350.0, active_route_change_threshold_spread = 100.0, p_follow = 0.25 }
+
+[conditions.mu150_p030]
+config = "scenarios/JIP/configs/config_scenario_21.toml"
+expect = { active_route_change_threshold_center = 150.0, active_route_change_threshold_spread = 100.0, p_follow = 0.3 }
+
+[conditions.mu200_p030]
+config = "scenarios/JIP/configs/config_scenario_22.toml"
+expect = { active_route_change_threshold_center = 200.0, active_route_change_threshold_spread = 100.0, p_follow = 0.3 }
+
+[conditions.mu250_p030]
+config = "scenarios/JIP/configs/config_scenario_23.toml"
+expect = { active_route_change_threshold_center = 250.0, active_route_change_threshold_spread = 100.0, p_follow = 0.3 }
+
+[conditions.mu300_p030]
+config = "scenarios/JIP/configs/config_scenario_24.toml"
+expect = { active_route_change_threshold_center = 300.0, active_route_change_threshold_spread = 100.0, p_follow = 0.3 }
+
+[conditions.mu350_p030]
+config = "scenarios/JIP/configs/config_scenario_25.toml"
+expect = { active_route_change_threshold_center = 350.0, active_route_change_threshold_spread = 100.0, p_follow = 0.3 }
+
+[conditions.mu050_p010]
+config = "scenarios/JIP/configs/rev_e4h_ext/config_e4h_mu050_p010.toml"
+expect = { active_route_change_threshold_center = 50.0, active_route_change_threshold_spread = 100.0, p_follow = 0.1 }
+
+[conditions.mu100_p010]
+config = "scenarios/JIP/configs/rev_e4h_ext/config_e4h_mu100_p010.toml"
+expect = { active_route_change_threshold_center = 100.0, active_route_change_threshold_spread = 100.0, p_follow = 0.1 }
+
+[conditions.mu050_p015]
+config = "scenarios/JIP/configs/rev_e4h_ext/config_e4h_mu050_p015.toml"
+expect = { active_route_change_threshold_center = 50.0, active_route_change_threshold_spread = 100.0, p_follow = 0.15 }
+
+[conditions.mu100_p015]
+config = "scenarios/JIP/configs/rev_e4h_ext/config_e4h_mu100_p015.toml"
+expect = { active_route_change_threshold_center = 100.0, active_route_change_threshold_spread = 100.0, p_follow = 0.15 }
+
+[conditions.mu050_p020]
+config = "scenarios/JIP/configs/rev_e4h_ext/config_e4h_mu050_p020.toml"
+expect = { active_route_change_threshold_center = 50.0, active_route_change_threshold_spread = 100.0, p_follow = 0.2 }
+
+[conditions.mu100_p020]
+config = "scenarios/JIP/configs/rev_e4h_ext/config_e4h_mu100_p020.toml"
+expect = { active_route_change_threshold_center = 100.0, active_route_change_threshold_spread = 100.0, p_follow = 0.2 }
+
+[conditions.mu050_p025]
+config = "scenarios/JIP/configs/rev_e4h_ext/config_e4h_mu050_p025.toml"
+expect = { active_route_change_threshold_center = 50.0, active_route_change_threshold_spread = 100.0, p_follow = 0.25 }
+
+[conditions.mu100_p025]
+config = "scenarios/JIP/configs/rev_e4h_ext/config_e4h_mu100_p025.toml"
+expect = { active_route_change_threshold_center = 100.0, active_route_change_threshold_spread = 100.0, p_follow = 0.25 }
+
+[conditions.mu050_p030]
+config = "scenarios/JIP/configs/rev_e4h_ext/config_e4h_mu050_p030.toml"
+expect = { active_route_change_threshold_center = 50.0, active_route_change_threshold_spread = 100.0, p_follow = 0.3 }
+
+[conditions.mu100_p030]
+config = "scenarios/JIP/configs/rev_e4h_ext/config_e4h_mu100_p030.toml"
+expect = { active_route_change_threshold_center = 100.0, active_route_change_threshold_spread = 100.0, p_follow = 0.3 }
+
+[variants.v2v_only]
+communication_mode = "v2v_only"
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0                 # ← E2w の結果で決める。投入時に --set avg_window_s=200 などで上書きできる
+avg_window_min_samples = 3
+end_simulation_time = 4000
+save_raw = true
+log_information = true
+log_decisions = true
+theta_truncate_min = 0.0               # 12/10:θ は全条件で 0 で切った切断正規分布(E4h_ext_v2 と同じ)
+tcur_speed_mode = "own_recent"          # 12/10:T_cur は自車の過去 N 秒の平均速度(§1〜§8)
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true             # 12/10:窓は X を過ぎてから(X の信号待ちを T_cur に入れない)
+tcur_speed_since_signal = true        # 12/10:窓は最後に信号(X・Y・Z)を過ぎてから(直前の信号での減速を入れない)
+majority_follow_mode = "best_maneuver"  # 12/10:同調は 4 経路と同じ規則(§10)
+tls_layout = "paper_xyz"                # 12/10:信号は X・Y・Z だけ(§11)。青 35・黄 8
+fix_forward_target_update = true        # 12/10:B4(§12)
+fix_pre_x_alternatives = true
+
+[variants.v2v_dtn]
+communication_mode = "v2v_dtn"
+fix_origin_edge = true
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0                 # ← E2w の結果で決める。投入時に --set avg_window_s=200 などで上書きできる
+avg_window_min_samples = 3
+end_simulation_time = 4000
+save_raw = true
+log_information = true
+log_decisions = true
+theta_truncate_min = 0.0               # 12/10:θ は全条件で 0 で切った切断正規分布(E4h_ext_v2 と同じ)
+tcur_speed_mode = "own_recent"          # 12/10:T_cur は自車の過去 N 秒の平均速度(§1〜§8)
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true             # 12/10:窓は X を過ぎてから(X の信号待ちを T_cur に入れない)
+tcur_speed_since_signal = true        # 12/10:窓は最後に信号(X・Y・Z)を過ぎてから(直前の信号での減速を入れない)
+majority_follow_mode = "best_maneuver"  # 12/10:同調は 4 経路と同じ規則(§10)
+tls_layout = "paper_xyz"                # 12/10:信号は X・Y・Z だけ(§11)。青 35・黄 8
+fix_forward_target_update = true        # 12/10:B4(§12)
+fix_pre_x_alternatives = true
+
+[compare]
+pairs = [["v2v_only", "v2v_dtn"]]
+labels = { v2v_dtn = "Vehicular DTN", v2v_only = "V2V only" }

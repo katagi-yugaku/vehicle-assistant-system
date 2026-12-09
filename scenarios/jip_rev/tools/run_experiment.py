@@ -291,12 +291,16 @@ def submit_slurm(run_root: Path, manifest: dict, args) -> None:
     tools = run_root / "frozen" / "tools"     # 凍結したスクリプトを使う
     env = f"ALL,EVAC_PYTHON={args.python}"
     chunk = max(1, int(os.environ.get("EVAC_MAX_ARRAY", "1000")))
+    # 改訂(12/10):計算ノードの指定。--nodelist は配列ジョブだけ(集計ジョブはどこでもよい)、
+    # --exclude と --sbatch-extra は配列・集計の両方に付ける。
+    node_opts = ([f"--nodelist={args.nodelist}"] if args.nodelist else [])
+    common_opts = ([f"--exclude={args.exclude}"] if args.exclude else []) + list(args.sbatch_extra or [])
     arrays = []
     for k, offset in enumerate(range(0, n, chunk)):
         size = min(chunk, n - offset)
         arrays.append([
             "sbatch", "--parsable", f"--job-name=va_{name}" + (f"_{k + 1}" if n > chunk else ""),
-            f"--partition={args.partition}",
+            f"--partition={args.partition}", *node_opts, *common_opts,
             f"--array=1-{size}%{args.max_parallel}", "--cpus-per-task=1", f"--mem={args.mem}",
             f"--time={args.time_limit}",
             f"--output={run_root}/slurm/task_%A_%a.out", f"--error={run_root}/slurm/task_%A_%a.out",
@@ -304,7 +308,7 @@ def submit_slurm(run_root: Path, manifest: dict, args) -> None:
         ])
     finalize = [
         "sbatch", "--parsable", f"--job-name=va_{name}_finalize", f"--partition={args.partition}",
-        "--dependency=afterany:{ARRAY_JOB_IDS}", "--cpus-per-task=1", "--mem=4G", "--time=02:00:00",
+        *common_opts, "--dependency=afterany:{ARRAY_JOB_IDS}", "--cpus-per-task=1", "--mem=4G", "--time=02:00:00",
         f"--output={run_root}/slurm/finalize_%j.out", f"--error={run_root}/slurm/finalize_%j.out",
         f"--export={env},EVAC_JIP_REV={ROOT}", str(tools / "finalize_experiment.sh"), str(run_root),
     ] + (["--dry-run-mail"] if args.dry_run_mail else [])
@@ -330,7 +334,8 @@ def submit_slurm(run_root: Path, manifest: dict, args) -> None:
     finalize = [c.replace("{ARRAY_JOB_IDS}", ":".join(array_ids)) for c in finalize]
     fin_id = sh(finalize).split(";")[0]
     m = json.loads((run_root / "manifest.json").read_text())
-    m["slurm"] = {"array_job_id": array_ids[0], "array_job_ids": array_ids, "finalize_job_id": fin_id}
+    m["slurm"] = {"array_job_id": array_ids[0], "array_job_ids": array_ids, "finalize_job_id": fin_id,
+                  "nodelist": args.nodelist, "exclude": args.exclude, "sbatch_extra": list(args.sbatch_extra or [])}
     (run_root / "manifest.json").write_text(json.dumps(m, indent=2, ensure_ascii=False))
     print(f"[submitted] array job(s) {' '.join(array_ids)} ({n} tasks, max {args.max_parallel} parallel each), "
           f"finalize job {fin_id}")
@@ -373,6 +378,13 @@ def main() -> int:
     p.add_argument("--set", action="append", help="全実行に追加する設定 KEY=VALUE(試験用)")
     p.add_argument("--max-parallel", type=int, default=int(os.environ.get("EVAC_MAX_PARALLEL", "32")))
     p.add_argument("--partition", default=os.environ.get("EVAC_PARTITION", "ubuntu"))   # basic は bach が不調(11/19)なので当面 ubuntu
+    p.add_argument("--nodelist", default=os.environ.get("EVAC_NODELIST"),
+                   help="配列ジョブを走らせるノード(例: elgar)。sbatch --nodelist に渡す。"
+                        "配列の各タスクはこのノードだけで走る")
+    p.add_argument("--exclude", default=os.environ.get("EVAC_EXCLUDE"),
+                   help="使わないノード(例: bach)。sbatch --exclude に渡す")
+    p.add_argument("--sbatch-extra", action="append", default=[],
+                   help="sbatch にそのまま足す引数(例: --sbatch-extra=--nice=0)。繰り返し可")
     p.add_argument("--mem", default="4G")
     p.add_argument("--time-limit", default="02:00:00")
     p.add_argument("--runs-root", default="runs")

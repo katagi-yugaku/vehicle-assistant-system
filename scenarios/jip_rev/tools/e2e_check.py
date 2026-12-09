@@ -175,7 +175,50 @@ def check_run(rep: Report, task: dict, variant_flags: dict, run_dir: Path) -> di
             rep.fail("F4", scope, "information.jsonl.gz がない")
     if flags.get("log_sections"):
         rep.ok("F4", scope) if raw.get("sections") else rep.fail("F4", scope, "sections が空")
+    check_rev1210(rep, scope, flags, run_dir, raw)
     return raw
+
+
+PAPER_TLS = {"918333600", "2223514512", "2163628490"}
+
+
+def check_rev1210(rep: Report, scope: str, flags: dict, run_dir: Path, raw: dict) -> None:
+    """改訂 12/10(revision/IMPL_TCUR_OWN_SPEED.md §4・§9.5・§10.4・§11.5・§12.5)の確認。"""
+    out = run_dir / "run.out"
+    text = out.read_text(errors="replace") if out.is_file() else ""
+    # N1:信号は X・Y・Z だけ
+    if flags.get("tls_layout") == "paper_xyz":
+        m = re.search(r"traffic_lights=(\S+)", text)
+        got = set(m.group(1).split(",")) if m else set()
+        rep.ok("N1", scope) if got == PAPER_TLS else rep.fail("N1", scope, f"信号 {sorted(got) or '記録なし'}")
+    dec_path = run_dir / "decisions.jsonl.gz"
+    if not dec_path.is_file():
+        return
+    import gzip
+    import json as _json
+    with gzip.open(dec_path, "rt", encoding="utf-8") as f:
+        recs = [_json.loads(l) for l in f]
+    # N2:T_cur の速度が設定どおり
+    srcs = {r.get("v_source") for r in recs if r.get("kind") == "post_x" and r.get("candidates")}
+    if flags.get("tcur_speed_mode") == "own_recent":
+        bad = srcs - {"own_recent", "floor", "own_recent_short_history", "free_flow"}
+        rep.fail("N2", scope, f"v_source {sorted(bad)}") if bad else rep.ok("N2", scope, f"{sorted(srcs)}")
+    # N3:同調で従った変更の行き先は、従う前の目的の入口と違う(best_maneuver)
+    maj = [r for r in recs if r.get("kind") == "post_x_majority" and r.get("follow_mode") == "best_maneuver"]
+    if flags.get("majority_follow_mode") == "best_maneuver" and maj:
+        same_dest = [r for r in maj if r.get("approved") and r.get("best_shelter") == r.get("veh_target")]
+        rep.fail("N3", scope, f"行き先が同じ {len(same_dest)} 件") if same_dest else rep.ok("N3", scope, f"{len(maj)} 件")
+    # N4:案 B のとき、実行された同調の変更に短縮 ≤ 0 がない
+    if flags.get("majority_require_positive_gain"):
+        bad = [r for r in maj if r.get("approved") and not (r.get("gain") or 0) > 0]
+        rep.fail("N4", scope, f"短縮 ≤ 0 で承認 {len(bad)} 件") if bad else rep.ok("N4", scope)
+    # N5:follow = true の件数 ≥ raw の同調による経路変更の成功数
+    draws = [r for r in recs if r.get("kind") == "majority_draw"]
+    if draws:
+        n_follow = sum(1 for r in draws if r.get("follow"))
+        n_succ = ((raw.get("route_change_summary") or {}).get("success_by_reason") or {}).get("majority", 0)
+        rep.ok("N5", scope, f"follow {n_follow} / 成功 {n_succ}") if n_succ <= n_follow else \
+            rep.fail("N5", scope, f"follow {n_follow} < 同調の成功 {n_succ}")
 
 
 def check_results(rep: Report, results: Path, manifest: dict, n_raw: int) -> None:

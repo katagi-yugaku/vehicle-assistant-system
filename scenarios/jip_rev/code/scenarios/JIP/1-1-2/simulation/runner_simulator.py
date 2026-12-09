@@ -111,6 +111,9 @@ from evacsim.sim.routing import (
     find_alternative_route_calculated_time,
     get_route_time_difference_exceeding_threshold,
     find_uturn_shortest_route_to_current_shelter_group,
+    evaluate_route_maneuver_decision,
+    update_own_speed_tracker,
+    update_target_after_forward_change,
 )
 
 from evacsim.core.motivation import (
@@ -176,6 +179,10 @@ HERE = Path(__file__).resolve()
 MAP_ONE_DIR = HERE.parent.parent          # .../scenarios/its102/map_one
 DATA_DIR = MAP_ONE_DIR / "data"
 SUMO_CFG = DATA_DIR / "ishinomaki_one_two_one.sumocfg"
+# 改訂(tls_layout、§11):原稿どおり X・Y・Z だけに信号を置いた net を使う
+if _REV.tls_layout == "paper_xyz":
+    SUMO_CFG = DATA_DIR / "ishinomaki_one_two_one_paper_tls.sumocfg"
+PAPER_TLS_IDS = ("918333600", "2223514512", "2163628490")  # X, Y, Z
 
 # =========================
 # 1) シミュレーション基本設定・時間評価
@@ -209,6 +216,22 @@ _evac_time_module.AVG_WINDOW_MIN_SAMPLES = _REV.avg_window_min_samples
 # 改訂: 経路変更の閾値 θ を切断正規分布にする(未指定なら元の正規分布)
 import evacsim.sim.initialization as _init_module  # noqa: E402
 _init_module.THETA_TRUNCATE_MIN = _REV.theta_truncate_min
+# 改訂(§1〜§9):T_cur の速度、同調の案 B
+_routing_module.TCUR_SPEED_MODE = _REV.tcur_speed_mode
+_routing_module.TCUR_SPEED_WINDOW_S = _REV.tcur_speed_window_s
+_routing_module.TCUR_SPEED_MIN_HISTORY_S = _REV.tcur_speed_min_history_s
+_routing_module.TCUR_SPEED_SINCE_X = _REV.tcur_speed_since_x
+_routing_module.TCUR_SPEED_SINCE_SIGNAL = _REV.tcur_speed_since_signal
+_routing_module.TCUR_PRE_X_EDGES = frozenset(PRE_X_SKIP_EDGES)
+_routing_module.MIN_ROUTE_EVALUATION_SPEED = _REV.tcur_min_speed
+_routing_module.MAJORITY_REQUIRE_POSITIVE_GAIN = _REV.majority_require_positive_gain
+
+
+def _forward_target_update(agent, veh_info, route_after, shelter_id) -> None:
+    """改訂(B4、§12):fix_forward_target_update のときだけ目的の入口を更新する。"""
+    if not _REV.fix_forward_target_update:
+        return
+    update_target_after_forward_change(agent, veh_info, route_after, shelter_id)
 # 改訂(log_decisions): 経路変更の判断の記録(結果は変えない)
 _DECISIONS: list = []
 
@@ -1036,6 +1059,140 @@ def process_communication_round(
     )
 
 
+def _execute_majority_best_maneuver(
+    *,
+    current_vehID: str,
+    current_edgeID: str,
+    current_time: float,
+    logical_vehicle_id: str,
+    agent: Agent,
+    veh_info: VehicleInfo,
+    shelter,
+    new_event_ids,
+    follow_random_value: float,
+    log_extra: dict,
+    new_vehicle_count: int,
+) -> int:
+    """改訂(§10):同調で従う車の行動を 4 経路と同じ規則で決めて実行する。
+
+    evaluate_route_maneuver_decision(apply_normalcy_threshold=False) の最短候補。
+    実行の書き方は 2 経路の正常性の分岐と同じ(前方変更は setRoute、U ターンは車の作り直し)。
+    戻り値は更新後の NEW_VEHICLE_COUNT。
+    """
+    decision = evaluate_route_maneuver_decision(
+        current_edgeID=current_edgeID,
+        vehInfo=veh_info,
+        agent=agent,
+        shelter=shelter,
+        shelter_list=shelter_list,
+        custome_edge_list=custome_edge_list,
+        apply_normalcy_threshold=False,
+        logical_vehicle_id=logical_vehicle_id,
+        log_extra={**log_extra, "follow_mode": "best_maneuver"},
+    )
+    from_edgeID, shelterID, to_edge_list, time_gain, approved, route_edges_for_sumo = (
+        decision.to_legacy_tuple()
+    )
+    common = dict(
+        logical_vehicle_id=logical_vehicle_id,
+        sumo_vehicle_id=current_vehID,
+        decision_time=current_time,
+        reason="majority",
+        from_edge_id=current_edgeID,
+        observed_event_ids=new_event_ids,
+        follow_random_value=follow_random_value,
+    )
+    if not (approved and from_edgeID and shelterID and to_edge_list):
+        failure = ("nonpositive gain"
+                   if decision.has_candidate and _REV.majority_require_positive_gain
+                   else "no executable route-change maneuver")
+        _mark_failed_route_change(
+            **common,
+            target_shelter_id=shelterID or "",
+            route_before=_safe_get_route(current_vehID),
+            failure_reason=f"{failure}; time_gain={time_gain}",
+        )
+        return new_vehicle_count
+
+    route_change_state_by_logical_vehicle_id[logical_vehicle_id] = RouteChangeState.EXECUTING
+    if from_edgeID == current_edgeID and route_edges_for_sumo:
+        success, route_before, route_after, error = _execute_set_route_edges(
+            vehID=current_vehID,
+            current_edgeID=current_edgeID,
+            route_edges_for_sumo=route_edges_for_sumo,
+        )
+        if success:
+            _forward_target_update(agent, veh_info, route_after, shelterID)
+            _mark_successful_route_change(
+                logical_vehicle_id=logical_vehicle_id,
+                sumo_vehicle_id_before=current_vehID,
+                sumo_vehicle_id_after=current_vehID,
+                agent=agent,
+                decision_time=current_time,
+                execution_time=current_time,
+                reason="majority",
+                change_type="route_change",
+                from_edge_id=current_edgeID,
+                target_shelter_id=shelterID,
+                route_before=route_before,
+                route_after=route_after,
+                observed_event_ids=new_event_ids,
+                follow_random_value=follow_random_value,
+            )
+        else:
+            _mark_failed_route_change(
+                **common,
+                change_type="route_change",
+                target_shelter_id=shelterID,
+                route_before=route_before,
+                failure_reason=error or "setRoute failed",
+            )
+        return new_vehicle_count
+
+    (
+        new_vehicle_count,
+        success,
+        new_vehID,
+        route_before,
+        route_after,
+        error,
+    ) = _execute_generated_vehicle_route_change(
+        target_vehID=current_vehID,
+        current_new_vehicle_count=new_vehicle_count,
+        vehInfo_by_target_vehID=veh_info,
+        agent_by_target_vehID=agent,
+        from_edgeID=from_edgeID,
+        new_shelterID=shelterID,
+        to_edgeID=to_edge_list[0],
+    )
+    if success:
+        _mark_successful_route_change(
+            logical_vehicle_id=logical_vehicle_id,
+            sumo_vehicle_id_before=current_vehID,
+            sumo_vehicle_id_after=new_vehID,
+            agent=agent,
+            decision_time=current_time,
+            execution_time=current_time,
+            reason="majority",
+            change_type="uturn",
+            from_edge_id=current_edgeID,
+            target_shelter_id=shelterID,
+            route_before=route_before,
+            route_after=route_after,
+            observed_event_ids=new_event_ids,
+            follow_random_value=follow_random_value,
+        )
+    else:
+        _mark_failed_route_change(
+            **common,
+            change_type="uturn",
+            target_shelter_id=shelterID,
+            route_before=route_before,
+            failure_reason=error or "vehicle regeneration failed",
+        )
+    return new_vehicle_count
+
+
 def control_vehicles():
     vehIDs = tuple(traci.vehicle.getIDList())
     current_time = traci.simulation.getTime()
@@ -1044,6 +1201,9 @@ def control_vehicles():
 
     global NEW_VEHICLE_COUNT
     global LAST_COMMUNICATION_ROUND_RESULT
+
+    # 改訂(§3.3):自車の過去 N 秒の平均速度のための記録(own_recent のときだけ)
+    update_own_speed_tracker(vehIDs, float(current_time))
 
     # 改訂(B2): round 単位の通信は車両ループより前にラウンドごとに 1 回だけ行う。
     if ROUND_BASED_COMMUNICATION and _is_interval_step(
@@ -1361,6 +1521,11 @@ def control_vehicles():
                         set_target_shelter(
                             alternative_shelter_id
                         )
+                    # 改訂(B4):Agent の入口と VehicleInfo も更新する
+                    _forward_target_update(
+                        agent_by_current_vehID, vehInfo_by_current_vehID,
+                        route_after, alternative_shelter_id,
+                    )
 
                     # 成功イベントとして記録
                     # この中でカウンタが自動更新される
@@ -1488,6 +1653,11 @@ def control_vehicles():
                     route_edges_for_sumo=route_edges_for_sumo,
                 )
                 if success:
+                    # 改訂(B4)
+                    _forward_target_update(
+                        agent_by_current_vehID, vehInfo_by_current_vehID,
+                        route_after, shelterID,
+                    )
                     _mark_successful_route_change(
                         logical_vehicle_id=logical_vehicle_id,
                         sumo_vehicle_id_before=current_vehID,
@@ -1640,6 +1810,21 @@ def control_vehicles():
                 f"should_follow={should_follow}",
             )
 
+        # 改訂(§9.3):同調の抽選を記録する(従わなかった場合も)
+        majority_log_extra = {
+            "n_rc": observation.rc_change_count,
+            "n_uturn": observation.uturn_change_count,
+            "n_eff": observation.effective_observation_count,
+            "p_eff": observation.effective_probability,
+            "random": follow_random_value,
+        }
+        if _REV.log_decisions:
+            _log_decision({
+                "kind": "majority_draw", "veh": logical_vehicle_id, "edge": current_edgeID,
+                "theta": float(agent_by_current_vehID.get_route_change_threshold()),
+                **majority_log_extra, "follow": bool(should_follow),
+            })
+
         if not should_follow:
             majority_bias_rejection_count_by_logical_vehicle_id[
                 logical_vehicle_id
@@ -1650,8 +1835,26 @@ def control_vehicles():
             logical_vehicle_id
         ] = RouteChangeState.DECIDED
 
+        # 改訂(§10):4 経路と同じく、式 (1) の候補(前方変更・U ターン)のうち見積もり時間が最短のものを実行する
+        if _REV.majority_follow_mode == "best_maneuver":
+            NEW_VEHICLE_COUNT = _execute_majority_best_maneuver(
+                current_vehID=current_vehID,
+                current_edgeID=current_edgeID,
+                current_time=current_time,
+                logical_vehicle_id=logical_vehicle_id,
+                agent=agent_by_current_vehID,
+                veh_info=vehInfo_by_current_vehID,
+                shelter=shelter_for_current_vehID,
+                new_event_ids=new_event_ids,
+                follow_random_value=follow_random_value,
+                log_extra=majority_log_extra,
+                new_vehicle_count=NEW_VEHICLE_COUNT,
+            )
+            continue
+
         # 周囲で観測した行動が通常変更かU-turnかにかかわらず、
         # 自車が現在位置で実行可能な変更方法を選ぶ。
+        # 注(改訂):E1・E20 は PRE_X_SKIP_EDGES で手前で抜けるため、この分岐は実行されない。
         can_follow_by_route_id = current_edgeID in {"E1", "E20"}
 
         if can_follow_by_route_id:
@@ -1728,6 +1931,24 @@ def control_vehicles():
                 )
             continue
 
+        if _REV.log_decisions:
+            # 改訂(§9.3):legacy_uturn でも記録のためだけに評価関数を呼ぶ(判断は変えない。
+            # 中で使う traci は読み取りのみ、乱数は使わない)
+            try:
+                evaluate_route_maneuver_decision(
+                    current_edgeID=current_edgeID,
+                    vehInfo=vehInfo_by_current_vehID,
+                    agent=agent_by_current_vehID,
+                    shelter=shelter_for_current_vehID,
+                    shelter_list=shelter_list,
+                    custome_edge_list=custome_edge_list,
+                    apply_normalcy_threshold=False,
+                    logical_vehicle_id=logical_vehicle_id,
+                    log_extra={**majority_log_extra, "follow_mode": "legacy_uturn",
+                               "note": "record only; executed = legacy U-turn"},
+                )
+            except Exception as exc:
+                print(f"[DECISION_LOG_WARNING] majority legacy eval: {exc}")
         majority_from_edgeID, majority_shelterID, majority_to_edge_list = (
             find_uturn_shortest_route_to_current_shelter_group(
                 current_edgeID=current_edgeID,
@@ -1947,6 +2168,19 @@ if __name__ == "__main__":
         f"save_raw={_REV.save_raw}",
         f"log_sections={_REV.log_sections}",
         f"log_information={_REV.log_information}",
+        f"tcur_speed_mode={_REV.tcur_speed_mode}",
+        f"tcur_speed_window_s={_REV.tcur_speed_window_s}",
+        f"tcur_speed_min_history_s={_REV.tcur_speed_min_history_s}",
+        f"tcur_min_speed={_REV.tcur_min_speed}",
+        f"tcur_speed_since_x={_REV.tcur_speed_since_x}",
+        f"tcur_speed_since_signal={_REV.tcur_speed_since_signal}",
+        f"majority_follow_mode={_REV.majority_follow_mode}",
+        f"majority_require_positive_gain={_REV.majority_require_positive_gain}",
+        f"tls_layout={_REV.tls_layout}",
+        f"tls_green_s={_REV.tls_green_s}",
+        f"tls_yellow_s={_REV.tls_yellow_s}",
+        f"fix_forward_target_update={_REV.fix_forward_target_update}",
+        f"sumo_cfg={SUMO_CFG.name}",
     )
     if _REV.fix_pre_x_alternatives:
         # 2 経路構成では代替経路が 1 本しかないため、元の固定 ID と同じ結果になる。
@@ -2017,6 +2251,10 @@ if __name__ == "__main__":
                 # traceGetters=False,
 
                 )
+    # 改訂(§11):信号を X・Y・Z だけにした net の秒数を設定する
+    if _REV.tls_layout == "paper_xyz":
+        from evacsim.sim.paper_tls import apply_paper_tls
+        apply_paper_tls(PAPER_TLS_IDS, _REV.tls_green_s, _REV.tls_yellow_s)
     # 改訂: 車両の最高速度(原稿 Table 1)。全車両が DEFAULT_VEHTYPE で生成される
     if _REV.vehicle_max_speed is not None:
         traci.vehicletype.setMaxSpeed("DEFAULT_VEHTYPE", float(_REV.vehicle_max_speed))
