@@ -16,10 +16,12 @@ tail -f run_all_1210.log      # 「elgar OK」「E2E の終了を待つ」まで
 ```
 - E2E が不合格なら本実験は投入せずに止まり、「run_all_1210 STOPPED」のメールが届く。
 - 合格すると「run_all_1210 SUBMITTED」のメール(実験 ID・elgar の扱い・ノードごとの実行数)。
-- elgar(12/10 に計算機の Slurm の設定を確認):全ノードの重みは 1 で同じ、メモリは割り当てに数えない設定(CR_CPU)で、elgar は idle・32 コア。
-  重みが同じなら Slurm は slurm.conf のノードの順に埋めるので、同時実行数を絞ると chopin・paganini で収まり、elgar に回らない。
-  スクリプトは sbatch -w elgar で python・sumo・共有ディスクを確認したうえで、E4h-ext-v2(1,000 回)を `--nodelist=elgar` で固定して最初に投入し、
-  ほかの実験は同時実行の上限を ubuntu パーティションのコア数(88)にして elgar にも回るようにする。
+- ノード(12/10 に計算機の Slurm の設定を確認):全ノードの重みは 1 で同じ、メモリは割り当てに数えない設定(CR_CPU)。
+  重みが同じなら Slurm は slurm.conf のノードの順に埋めるので、同時実行数を 32〜48 に絞ると chopin・paganini で収まり、elgar などに回らなかった。
+  スクリプトはパーティション basic(bach 20・chopin 24・elgar 32・paganini 32・wagner 14 = 122 コア)の各ノードに確認用のジョブ(sbatch -w)を出し、
+  python・sumo・共有ディスクが使えたノードだけを使う(通らないノードは --exclude)。同時実行の上限は通ったノードのコア数の合計。
+  11/19 に bach でジョブが起動しなかったことがあるので、毎回確かめる。パーティションは EVAC_PARTITION で変えられる。
+  投入順:E5t → E5b → E2w → 通信なし → E4h-ext-v2 → E4h-heatmap-v2(先に投入したものが先に走る)。
   srun -w elgar はジョブの割り当てまでは進むがステップの起動で止まった(elgar からログインノードへの接続の問題とみられる)。sbatch のジョブには影響しない。
 
 ## 0. Mac:コミットと push
