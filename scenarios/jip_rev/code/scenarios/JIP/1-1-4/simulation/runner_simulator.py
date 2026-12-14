@@ -222,6 +222,120 @@ _routing_module_rev.TCUR_SPEED_SINCE_SIGNAL = _REV.tcur_speed_since_signal
 _routing_module_rev.TCUR_PRE_X_EDGES = frozenset(PRE_X_SKIP_EDGES)
 _routing_module_rev.MIN_ROUTE_EVALUATION_SPEED = _REV.tcur_min_speed
 _routing_module_rev.MAJORITY_REQUIRE_POSITIVE_GAIN = _REV.majority_require_positive_gain
+
+# =========================
+# 改訂 v3(2026-12-14):経路変更の規則(B)と経路情報の有効期限(C)。既定(once・TTL なし)では何もしない
+# =========================
+X_JUNCTION_ID = "918333600"
+_routing_module_rev.ROUTE_INFO_TTL_S = _REV.route_info_ttl_s
+if _REV.route_info_ttl_s is not None:
+    import evacsim.agents.VehicleInfo_round as _vi_round_module  # noqa: E402
+    _vi_round_module.ROUTE_INFO_TTL_S = _REV.route_info_ttl_s
+_TTL_DECISION_STATS = {"expired": 0, "expired_vehicles": set(), "used_max_age": None}
+
+_PJ = None                  # route_change_policy = "per_junction" のときの状態
+_PJ_DECISION_EDGE: dict = {}  # 論理車両 → このステップで判断している edge
+_PJ_EVENTS: dict = {}         # 成功イベント ID → 判断地点など(raw.json の v3.route_change_points)
+if _REV.per_junction:
+    _PJ = _rev.PerJunctionRouteChangePolicy(
+        pre_x_edges=set(PRE_X_SKIP_EDGES) | set(PRE_X_DECISION_EDGES) | {"E20"},
+        x_junction_id=X_JUNCTION_ID,
+        to_junction=lambda edge_id: traci.edge.getToJunction(edge_id),
+        from_junction=lambda edge_id: traci.edge.getFromJunction(edge_id),
+        outgoing_edges=lambda junction_id: traci.junction.getOutgoingEdges(junction_id),
+    )
+
+    def _pj_candidate_filter(vehicle_id, candidate) -> bool:
+        # 1-1-2 の正常性は logical_vehicle_id を渡さない(SUMO の ID が来る)ので論理車両 ID に直す
+        logical_id = logical_vehicle_id_by_sumo_vehicle_id.get(vehicle_id, vehicle_id)
+        u_turn_route = ()
+        if candidate.maneuver_type != "forward_reroute":
+            u_turn_route = tuple((candidate.best_debug_info or {}).get("u_turn_route") or ())
+            if not u_turn_route:
+                try:
+                    u_turn_route = tuple(traci.simulation.findRoute(
+                        candidate.from_edge_id, candidate.edge_id).edges)
+                except Exception:
+                    u_turn_route = ()
+        return _PJ.candidate_allowed(
+            logical_id, maneuver_type=candidate.maneuver_type,
+            route_edges_for_sumo=candidate.route_edges_for_sumo, u_turn_route=u_turn_route)
+
+    _routing_module_rev.CANDIDATE_FILTER = _pj_candidate_filter
+
+
+def _pj_note_event(event_id, logical_vehicle_id, point, reason, change_type, route_after) -> None:
+    """成功した変更の判断地点と、走った edge に戻っていないかを残す(per_junction のときだけ)。"""
+    decision_edge = _PJ_DECISION_EDGE.get(logical_vehicle_id, "")
+    traveled = _PJ.traveled_order.get(logical_vehicle_id, [])
+    route_after = tuple(route_after or ())
+    if change_type == "uturn":
+        ahead = route_after
+    else:
+        edge = decision_edge if not decision_edge.startswith(":") else (traveled[-1] if traveled else "")
+        idx = (len(route_after) - 1 - route_after[::-1].index(edge)) if edge in route_after else -1
+        ahead = route_after[idx + 1:] if idx >= 0 else route_after
+    revisit = sorted(set(e for e in ahead if e in set(traveled)))
+    _PJ_EVENTS[event_id] = {
+        "veh": logical_vehicle_id, "point": point, "edge": decision_edge, "reason": reason,
+        "type": change_type, "revisit": revisit, "traveled_n": len(traveled),
+    }
+
+
+def _route_info_fresh(veh_info, current_time, logical_vehicle_id, current_edge_id) -> bool:
+    """v3(C):持っている最新の表が有効か。期限切れなら「情報なし」として扱う(判断も同調の抽選もしない)。"""
+    held = veh_info.get_avg_evac_time_by_route_by_recive_time() or {}
+    if not held:
+        return False
+    latest = max(held)
+    age = float(current_time) - float(latest)
+    if _rev.route_info_is_valid(latest, current_time, _REV.route_info_ttl_s):
+        prev = _TTL_DECISION_STATS["used_max_age"]
+        _TTL_DECISION_STATS["used_max_age"] = age if prev is None else max(prev, age)
+        return True
+    _TTL_DECISION_STATS["expired"] += 1
+    _TTL_DECISION_STATS["expired_vehicles"].add(logical_vehicle_id)
+    if _REV.log_decisions:
+        _log_decision({"kind": "ttl_expired", "veh": logical_vehicle_id, "edge": current_edge_id,
+                       "info_time": float(latest), "age": age, "ttl": _REV.route_info_ttl_s})
+    return False
+
+
+def _ttl_log_extra(veh_info) -> dict:
+    """判断ログに表の時刻を足す(TTL のときだけ。既定では何も足さない)。"""
+    if _REV.route_info_ttl_s is None:
+        return {}
+    held = veh_info.get_avg_evac_time_by_route_by_recive_time() or {}
+    return {"info_time": float(max(held))} if held else {}
+
+
+def _v3_raw_extra() -> dict:
+    """raw.json に足す v3 の記録(既定では空 = raw.json は 4e811cf と同じ)。"""
+    out = {}
+    if _PJ is not None:
+        counts = {}
+        for e in route_change_events:
+            if e.success:
+                counts[e.logical_vehicle_id] = counts.get(e.logical_vehicle_id, 0) + 1
+        out["route_change_policy"] = {
+            "policy": _REV.route_change_policy,
+            "route_change_points": _PJ_EVENTS,
+            "changes_per_vehicle": counts,
+            **_PJ.summary(),
+        }
+    if _REV.route_info_ttl_s is not None:
+        import evacsim.agents.VehicleInfo_round as _vi
+        out["route_info_ttl"] = {
+            "ttl_s": _REV.route_info_ttl_s,
+            "decision_expired": _TTL_DECISION_STATS["expired"],
+            "decision_expired_vehicles": len(_TTL_DECISION_STATS["expired_vehicles"]),
+            "decision_used_max_age": _TTL_DECISION_STATS["used_max_age"],
+            "dtn_not_sent": _vi.TTL_STATS["dtn_not_sent"],
+            "dtn_sent": _vi.TTL_STATS["dtn_sent"],
+            "dtn_sent_max_age": _vi.TTL_STATS["dtn_sent_max_age"],
+        }
+        print("[TTL]", " ".join(f"{k}={v}" for k, v in out["route_info_ttl"].items()))
+    return out
 # §10:4 経路は最初から best_maneuver 相当(majority_follow_mode の値は使わず、[RUN_CONFIG] に出すだけ)。
 # 改訂(log_decisions):判断の記録(結果は変えない)
 _DECISIONS: list = []
@@ -565,11 +679,17 @@ def _mark_successful_route_change(
     follow_random_value: float | None = None,
 ) -> None:
     """経路変更が実際に成功した後だけ、状態・イベント・カウンタを更新する。"""
-    if _route_change_already_completed(logical_vehicle_id):
-        raise AssertionError(
-            "Duplicate successful route change was about to be recorded: "
-            f"logical_vehicle_id={logical_vehicle_id}, reason={reason}"
-        )
+    _pj_point = None
+    if _PJ is None:
+        if _route_change_already_completed(logical_vehicle_id):
+            raise AssertionError(
+                "Duplicate successful route change was about to be recorded: "
+                f"logical_vehicle_id={logical_vehicle_id}, reason={reason}"
+            )
+    else:
+        # v3(B):(論理車両, 判断地点) で 1 回、同調は論理車両で 1 回(重複なら止める)
+        _pj_point = _PJ.mark_success(
+            logical_vehicle_id, _PJ_DECISION_EDGE.get(logical_vehicle_id, ""), reason)
 
     agent.set_evacuation_route_changed_flg(True)
     agent.set_agent_action_name("rc")
@@ -603,6 +723,8 @@ def _mark_successful_route_change(
         logical_vehicle_id,
         success=True,
     )
+    if _PJ is not None:
+        _pj_note_event(event_id, logical_vehicle_id, _pj_point, reason, change_type, route_after)
     _record_route_change_event(
         RouteChangeEvent(
             event_id=event_id,
@@ -1324,9 +1446,12 @@ def _log_information_round(current_time: float) -> None:
         rows.append([vid, edge, round(lane_pos, 1), round(x, 1), round(y, 1),
                      bool(vi.get_vehicle_comm_enabled_flag()), info_t, n_routes,
                      direct, comp_by_vehicle.get(vid)])
-    _INFORMATION_LOG.write(json.dumps(
-        {"t": float(current_time), "mode": _REV.communication_mode, "v": rows, "comps": comps},
-        separators=(",", ":")) + "\n")
+    info_rec = {"t": float(current_time), "mode": _REV.communication_mode, "v": rows, "comps": comps}
+    if _REV.route_info_ttl_s is not None:
+        # v3(C):このラウンドで期限切れのため送らなかった / 送った経路情報の件数と、送ったものの古さの最大値
+        import evacsim.agents.VehicleInfo_round as _vi
+        info_rec["ttl"] = {"ttl_s": _REV.route_info_ttl_s, **_vi.ROUND_TTL_STATS}
+    _INFORMATION_LOG.write(json.dumps(info_rec, separators=(",", ":")) + "\n")
 
 
 def _close_information_log() -> None:
@@ -1526,6 +1651,9 @@ def control_vehicles():
             current_vehID,
             step_cache=step_cache,
         )
+        if _PJ is not None:   # v3(B):走った edge(内部 edge を除く)と判断中の edge
+            _PJ.note_edge(logical_vehicle_id, current_edgeID)
+            _PJ_DECISION_EDGE[logical_vehicle_id] = current_edgeID
         current_position = None
 
         if not agent_by_current_vehID.get_created_time_flg():
@@ -1613,11 +1741,15 @@ def control_vehicles():
             continue
 
         # 現行モデルでは、論理車両単位で経路変更は一度だけ。
-        if _route_change_already_completed(logical_vehicle_id):
-            assert agent_by_current_vehID.get_evacuation_route_changed_flg(), (
-                "completed logical vehicle must keep route-changed flag: "
-                f"logical_vehicle_id={logical_vehicle_id}, sumo_vehicle_id={current_vehID}"
-            )
+        if _PJ is None:
+            if _route_change_already_completed(logical_vehicle_id):
+                assert agent_by_current_vehID.get_evacuation_route_changed_flg(), (
+                    "completed logical vehicle must keep route-changed flag: "
+                    f"logical_vehicle_id={logical_vehicle_id}, sumo_vehicle_id={current_vehID}"
+                )
+                continue
+        elif _PJ.point_used(logical_vehicle_id, current_edgeID):
+            # v3(B):この判断地点ではすでに変更した
             continue
 
         if not is_step_10:
@@ -1634,6 +1766,10 @@ def control_vehicles():
                 _log_decision({"kind": "pre_x_no_info", "veh": logical_vehicle_id,
                                "edge": current_edgeID,
                                "theta": float(agent_by_current_vehID.get_route_change_threshold())})
+            continue
+        # v3(C):持っている最新の表が期限切れなら「情報なし」(分岐前・分岐後・同調すべて)
+        if _REV.route_info_ttl_s is not None and not _route_info_fresh(
+                vehInfo_by_current_vehID, current_time, logical_vehicle_id, current_edgeID):
             continue
         # 改訂(B1): fix_origin_edge のとき E0 も含める(元は {"E1"})
         if current_edgeID in PRE_X_DECISION_EDGES:
@@ -1802,6 +1938,15 @@ def control_vehicles():
                             "route_edges_for_sumo is empty"
                         ),
                     )
+                    continue
+
+                # v3(B):走った edge に戻る候補は使わない
+                if _PJ is not None and not _PJ.candidate_allowed(
+                        logical_vehicle_id, maneuver_type="forward_reroute",
+                        route_edges_for_sumo=route_edges_for_sumo):
+                    if _REV.log_decisions:
+                        _log_decision({"kind": "pre_x_excluded_traveled", "veh": logical_vehicle_id,
+                                       "edge": current_edgeID})
                     continue
 
                 route_change_state_by_logical_vehicle_id[
@@ -2055,6 +2200,9 @@ def control_vehicles():
         # ============================================================
         if current_edgeID in ROUTE_CHANGE_PROHIBITED_EDGES:
             continue
+        # v3(B):同調による変更は論理車両ごとに 1 回(成功したら以後は抽選しない)
+        if _PJ is not None and not _PJ.majority_allowed(logical_vehicle_id):
+            continue
 
         already_observed_event_ids = (
             observed_route_change_event_ids_by_logical_vehicle_id[
@@ -2111,6 +2259,7 @@ def control_vehicles():
         if _REV.log_decisions:
             _log_decision({
                 "kind": "majority_draw", "veh": logical_vehicle_id, "edge": current_edgeID,
+                **_ttl_log_extra(vehInfo_by_current_vehID),
                 "theta": float(agent_by_current_vehID.get_route_change_threshold()),
                 **majority_log_extra, "follow": bool(should_follow),
             })
@@ -2327,6 +2476,8 @@ if __name__ == "__main__":
         f"tls_green_s={_REV.tls_green_s}",
         f"tls_yellow_s={_REV.tls_yellow_s}",
         f"fix_forward_target_update={_REV.fix_forward_target_update}",
+        f"route_change_policy={_REV.route_change_policy}",
+        f"route_info_ttl_s={_REV.route_info_ttl_s}",
         f"sumo_cfg={SUMO_CFG.name}",
     )
 
@@ -2668,5 +2819,5 @@ if __name__ == "__main__":
             "new_vehicle_count": NEW_VEHICLE_COUNT,
         },
         num_vehicles=NUM_VEHICLES,
-        extra={"end_simulation_time": END_SIMULATION_TIME, "config": str(toml_path)},
+        extra={"end_simulation_time": END_SIMULATION_TIME, "config": str(toml_path), **_v3_raw_extra()},
     )

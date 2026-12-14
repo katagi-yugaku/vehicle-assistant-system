@@ -4,8 +4,13 @@
 元の net.xml から、信号を X・Y・Z の 3 交差点だけにした net・tlLogic の追加ファイル・sumocfg を作る。
 元のファイルは変更しない。SUMO 1.20 の netconvert で確認済み。
 
-  python3 tools/make_paper_tls_net.py            # 2 経路・4 経路の両方
+  python3 tools/make_paper_tls_net.py            # 2 経路・4 経路の両方(+ v3 の 1-1-2-x)
   python3 tools/make_paper_tls_net.py --check    # 生成物の検査だけ
+  python3 tools/make_paper_tls_net.py --layouts 1-1-2-x   # v3:2 経路の「信号は X だけ」だけを作る
+
+v3(2026-12-14):1-1-2-x = 2 経路で信号を X だけにした net(tls_layout = "paper_x")。
+  Y(2223514512)も unset に入れ、Z(2163628490)は信号にしない。出力は *_paper_x.net.xml・
+  tls_paper_x.add.xml・*_paper_x.sumocfg(既存の *_paper_tls.* は変えない)。X の現示は paper_xyz と同じ。
 
 秒数(青 35・黄 8)はここで書くが、実行時に runner が tls_green_s / tls_yellow_s で上書きする
 (evacsim/sim/paper_tls.py)。state の並びは生成した net の connection の linkIndex。
@@ -26,6 +31,7 @@ COMMON_UNSET = ["918333092", "2166920661", "2163643376", "4159128435", "21772258
 LAYOUTS = {
     "1-1-2": dict(
         base="ishinomaki_one_two_one",
+        suffix="paper_tls", add="tls_paper.add.xml", tls_set=[Z],
         unset=COMMON_UNSET,
         phases={
             X: {"E20": 1, "-E43": 1, "-E22": 2},
@@ -35,6 +41,7 @@ LAYOUTS = {
     ),
     "1-1-4": dict(
         base="ishinomaki_one_four_one",
+        suffix="paper_tls", add="tls_paper.add.xml", tls_set=[Z],
         unset=COMMON_UNSET + ["2163628485"],
         phases={
             X: {"E20": 1, "-E43": 1, "-E22": 2},
@@ -42,13 +49,24 @@ LAYOUTS = {
             Z: {"E18": 1, "-E19": 1, "-E38": 2},
         },
     ),
+    # v3:2 経路の Y・Z には交差道路がない(Y は E41→E14 の曲がり角、Z は E18↔E19 の直進だけ)ので信号は X だけ
+    "1-1-2-x": dict(
+        base="ishinomaki_one_two_one",
+        dir="1-1-2", suffix="paper_x", add="tls_paper_x.add.xml", tls_set=[],
+        unset=COMMON_UNSET + [Y],
+        phases={
+            X: {"E20": 1, "-E43": 1, "-E22": 2},
+        },
+    ),
 }
 GREEN, YELLOW = 35, 8
 
 
-def run_netconvert(src: Path, dst: Path, unset: list[str]) -> None:
-    cmd = ["netconvert", "-s", str(src), "--tls.unset", ",".join(unset), "--tls.set", Z,
-           "-o", str(dst)]
+def run_netconvert(src: Path, dst: Path, unset: list[str], tls_set: list[str]) -> None:
+    cmd = ["netconvert", "-s", str(src), "--tls.unset", ",".join(unset)]
+    if tls_set:
+        cmd += ["--tls.set", ",".join(tls_set)]
+    cmd += ["-o", str(dst)]
     print("+", " ".join(cmd))
     subprocess.run(cmd, check=True)
 
@@ -121,28 +139,39 @@ def write_cfg(src_cfg: Path, dst_cfg: Path, net_name: str, add_name: str) -> Non
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--layouts", default="1-1-2,1-1-4")
+    ap.add_argument("--layouts", default="1-1-2,1-1-4,1-1-2-x")
     ap.add_argument("--check", action="store_true", help="生成せずに検査だけ")
     a = ap.parse_args()
     for layout in a.layouts.split(","):
         spec = LAYOUTS[layout]
-        data = ROOT / layout / "data"
+        data = ROOT / spec.get("dir", layout) / "data"
         base = spec["base"]
         src_net = data / f"{base}.net.xml"
-        dst_net = data / f"{base}_paper_tls.net.xml"
-        add = data / "tls_paper.add.xml"
+        dst_net = data / f"{base}_{spec['suffix']}.net.xml"
+        add = data / spec["add"]
         src_cfg = data / f"{base}.sumocfg"
-        dst_cfg = data / f"{base}_paper_tls.sumocfg"
+        dst_cfg = data / f"{base}_{spec['suffix']}.sumocfg"
         if not a.check:
-            run_netconvert(src_net, dst_net, spec["unset"])
+            run_netconvert(src_net, dst_net, spec["unset"], spec["tls_set"])
         MAJOR.clear()
         links = tls_links(dst_net)
-        if set(links) != {X, Y, Z}:
-            raise SystemExit(f"{layout}: traffic lights in new net = {sorted(links)}")
-        states = {t: make_states(links[t], spec["phases"][t], t) for t in (X, Y, Z)}
+        expected = set(spec["phases"])
+        if set(links) != expected:
+            raise SystemExit(f"{layout}: traffic lights in new net = {sorted(links)}, expected {sorted(expected)}")
+        # 追加ファイル・sumocfg も対応していること(--check のとき)
+        if a.check:
+            add_ids = {t.get("id") for t in ET.parse(add).getroot().iter("tlLogic")}
+            if add_ids != expected:
+                raise SystemExit(f"{layout}: tlLogic in {add.name} = {sorted(add_ids)}, expected {sorted(expected)}")
+            inp = ET.parse(dst_cfg).getroot().find("input")
+            if inp.find("net-file").get("value") != dst_net.name or add.name not in inp.find("additional-files").get("value").split(","):
+                raise SystemExit(f"{layout}: {dst_cfg.name} does not point to {dst_net.name} / {add.name}")
+        order = [t for t in (X, Y, Z) if t in expected]
+        states = {t: make_states(links[t], spec["phases"][t], t) for t in order}
         for t, s in states.items():
             print(f"{layout} {t}: links={links[t]}")
             print(f"    phases={s}")
+        print(f"[check] {layout}: traffic lights = {{{', '.join(order)}}}  ({dst_net.name})")
         if not a.check:
             write_add(add, states)
             write_cfg(src_cfg, dst_cfg, dst_net.name, add.name)

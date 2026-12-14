@@ -39,6 +39,13 @@
 #   tls_layout              信号:"original"(元の net)/ "paper_xyz"(原稿どおり X・Y・Z だけ)(§11)
 #   tls_green_s / tls_yellow_s  paper_xyz の青・黄の秒数(既定 35 / 8)
 #   fix_forward_target_update  前方変更の後に Agent と VehicleInfo の目的の入口を更新する(B4、§12)
+#   --- 2026-12-14 追加(v3、JIP 26-S015f 改訂 v3)---
+#   tls_layout = "paper_x"  2 経路(1-1-2)専用:信号は X だけ(Y・Z には交差道路がない)。1-1-4 で指定するとエラー
+#   route_change_policy     経路変更の回数制限:"once"(元:1 台 1 回)/ "per_junction"
+#                           (判断地点ごとに 1 回・走った edge に戻らない・同調は 1 台 1 回)
+#   route_info_ttl_s        経路情報(route_average_time)の有効期限 [s](未指定 = 期限なし = 元の動作)。
+#                           current_time − source_time > TTL の表は判断に使わず、DTN で送らない
+#   v3 のフラグは既定値のとき raw.json の flags に出さない(4e811cf と raw.json を完全一致させるため)。
 #
 # 注意:
 #   - TOML の設定キーで受け取る。--seed と --raw-output はコマンドラインでも
@@ -74,7 +81,10 @@ COMMUNICATION_MODES = (LEGACY, V2V_DTN, V2V_ONLY)
 ROUND_BASED_MODES = (V2V_DTN, V2V_ONLY)
 TCUR_SPEED_MODES = ("edge_last_step", "own_recent")
 MAJORITY_FOLLOW_MODES = ("legacy_uturn", "best_maneuver")
-TLS_LAYOUTS = ("original", "paper_xyz")
+TLS_LAYOUTS = ("original", "paper_xyz", "paper_x")
+ROUTE_CHANGE_POLICIES = ("once", "per_junction")
+# v3 で足したフラグと既定値。既定値のときは as_dict()(raw.json の flags)に出さない。
+_V3_DEFAULTS: dict[str, Any] = {"route_change_policy": "once", "route_info_ttl_s": None}
 
 _BOOL_TRUE = {"1", "true", "yes", "on"}
 _BOOL_FALSE = {"0", "false", "no", "off"}
@@ -113,6 +123,8 @@ class RevisionOptions:
     tls_green_s: float = 35.0
     tls_yellow_s: float = 8.0
     fix_forward_target_update: bool = False
+    route_change_policy: str = "once"
+    route_info_ttl_s: float | None = None
     config_path: str | None = None
 
     @property
@@ -123,8 +135,16 @@ class RevisionOptions:
     def any_output(self) -> bool:
         return self.save_raw or self.log_sections
 
+    @property
+    def per_junction(self) -> bool:
+        return self.route_change_policy == "per_junction"
+
     def as_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        d = asdict(self)
+        for key, default in _V3_DEFAULTS.items():
+            if d.get(key) == default:
+                d.pop(key, None)
+        return d
 
 
 # 実行中に参照する唯一のインスタンス。bootstrap() で置き換える。
@@ -212,6 +232,10 @@ def options_from_config(cfg: dict) -> RevisionOptions:
     if "fix_forward_target_update" in cfg:
         opts.fix_forward_target_update = _to_bool(
             "fix_forward_target_update", cfg["fix_forward_target_update"])
+    if "route_change_policy" in cfg:
+        opts.route_change_policy = str(cfg["route_change_policy"]).strip().lower()
+    if cfg.get("route_info_ttl_s") is not None:
+        opts.route_info_ttl_s = float(cfg["route_info_ttl_s"])
     validate(opts)
     return opts
 
@@ -262,6 +286,23 @@ def validate(opts: RevisionOptions) -> None:
         v = getattr(opts, key)
         if not (v > 0 and float(v).is_integer()):
             raise ValueError(f"{key} must be a positive whole number of seconds (step length is 1 s): {v}")
+    if opts.route_change_policy not in ROUTE_CHANGE_POLICIES:
+        raise ValueError(f"route_change_policy must be one of {ROUTE_CHANGE_POLICIES}: {opts.route_change_policy!r}")
+    if opts.per_junction and opts.majority_follow_mode != "best_maneuver":
+        # legacy_uturn(1-1-2 の元の同調)は候補の評価を通らないので「走った edge に戻らない」を入れられない
+        raise ValueError("route_change_policy = 'per_junction' requires majority_follow_mode = 'best_maneuver'")
+    if opts.route_info_ttl_s is not None:
+        if not (math.isfinite(opts.route_info_ttl_s) and opts.route_info_ttl_s > 0):
+            raise ValueError(f"route_info_ttl_s must be positive: {opts.route_info_ttl_s}")
+        if not opts.round_based_communication:
+            # legacy の表の鍵は受信時刻なので、元の情報の時刻で期限を判定できない
+            raise ValueError("route_info_ttl_s requires communication_mode = 'v2v_only' or 'v2v_dtn'")
+
+
+def validate_layout(opts: RevisionOptions, layout: str) -> None:
+    """構成ごとの制約(v3):paper_x は 2 経路(1-1-2)専用。"""
+    if opts.tls_layout == "paper_x" and layout and layout != "1-1-2":
+        raise ValueError(f"tls_layout = 'paper_x' is only for 1-1-2 (layout={layout})")
 
 
 def _pop_option(argv: list[str], name: str) -> str | None:
@@ -333,6 +374,7 @@ def bootstrap(
             f"communication_mode={opts.communication_mode!r} is not supported "
             f"by the {layout or 'this'} runner (supported: {supported_modes})"
         )
+    validate_layout(opts, layout)
 
     if opts.round_based_communication:
         install_round_based_communication()
@@ -364,6 +406,156 @@ def install_round_based_communication() -> None:
     sys.modules["evacsim.agents.VehicleInfo"] = vehicle_info_round
     communication_round = importlib.import_module("evacsim.sim.communication_round")
     sys.modules["evacsim.sim.communication"] = communication_round
+
+
+# =========================
+# v3(B):経路変更の規則 route_change_policy = "per_junction"
+# =========================
+PRE_X_POINT = "X"
+
+
+class PerJunctionRouteChangePolicy:
+    """
+    「判断地点ごとに 1 回・走った edge に戻らない・同調は 1 台 1 回」の状態を論理車両ごとに持つ。
+    traci に依存しない(終点 junction は to_junction(edge) で引く)。U ターンで作り直した車も
+    論理車両 ID が同じなので、記録はそのまま引き継がれる。
+
+    判断地点(12/14 著者決定:「次の分岐点」):
+      - 分岐前の区間(pre_x_edges。PRE_X_DECISION_EDGES と E20)は 1 つの判断地点 "X"。
+      - それ以外は、判断した時点の edge から進行方向へ、分岐のない junction(U ターン以外に
+        進める先が 1 本だけ)を通り抜けて最初に着く分岐点(進める先が 2 本以上)。X に着けば "X"、
+        行き止まり(避難所の入口の先)ならその junction。例:4 経路の E7・E42・E41 はすべて Y。
+        (仕様の字義どおりの「今の edge の終点 junction」では、分岐のない 1204037875 などが別の
+        判断地点になり、同じ Y の分岐について 2 回変える車が出た。12/14 のスモーク試験)
+      - 内部 edge(":...")にいるときは直前に走った通常 edge で決める。
+    """
+
+    def __init__(self, *, pre_x_edges, x_junction_id: str, to_junction, from_junction,
+                 outgoing_edges) -> None:
+        self.pre_x_edges = frozenset(pre_x_edges)
+        self.x_junction_id = str(x_junction_id)
+        self._to_junction = to_junction
+        self._from_junction = from_junction
+        self._outgoing_edges = outgoing_edges
+        self._junction_cache: dict[str, str] = {}
+        self._point_cache: dict[str, str] = {}
+        self.traveled_order: dict[str, list[str]] = {}
+        self.traveled: dict[str, set[str]] = {}
+        self.used_points: dict[str, dict[str, str]] = {}   # 論理車両 → {判断地点: 理由}
+        self.majority_done: set[str] = set()
+        self.excluded_candidate_count = 0
+        self.skipped_used_point_count = 0
+
+    # --- 走った edge ---
+    def note_edge(self, logical_id: str, edge_id: str) -> None:
+        if not edge_id or edge_id.startswith(":"):
+            return
+        order = self.traveled_order.setdefault(logical_id, [])
+        if not order or order[-1] != edge_id:
+            order.append(edge_id)
+        self.traveled.setdefault(logical_id, set()).add(edge_id)
+
+    def revisits(self, logical_id: str, edges) -> bool:
+        done = self.traveled.get(logical_id) or ()
+        return any(e in done for e in edges if e and not e.startswith(":"))
+
+    def candidate_allowed(self, logical_id: str, *, maneuver_type: str,
+                          route_edges_for_sumo=(), u_turn_route=()) -> bool:
+        """候補の SUMO 用 edge 列に走った edge(同じ向き)が含まれれば False。
+        前方変更の列は今いる edge から始まるので、先頭(今いる edge)は除いて調べる。
+        U ターンは作り直した車の経路(findRoute(反対向きの edge, 入口))で調べる。"""
+        if maneuver_type == "forward_reroute":
+            edges = tuple(route_edges_for_sumo)[1:]
+        else:
+            edges = tuple(u_turn_route)
+        ok = not self.revisits(logical_id, edges)
+        if not ok:
+            self.excluded_candidate_count += 1
+        return ok
+
+    # --- 判断地点 ---
+    def _junction(self, edge_id: str) -> str:
+        j = self._junction_cache.get(edge_id)
+        if j is None:
+            j = str(self._to_junction(edge_id))
+            self._junction_cache[edge_id] = j
+        return j
+
+    def _next_branch_point(self, edge_id: str) -> str:
+        point = self._point_cache.get(edge_id)
+        if point is not None:
+            return point
+        seen = {edge_id}
+        cur = edge_id
+        while True:
+            j = self._junction(cur)
+            if j == self.x_junction_id:
+                point = PRE_X_POINT
+                break
+            back = str(self._from_junction(cur))
+            onward = [o for o in self._outgoing_edges(j)
+                      if not o.startswith(":") and self._junction(o) != back]
+            if len(onward) != 1 or onward[0] in seen:
+                point = j
+                break
+            cur = onward[0]
+            seen.add(cur)
+        self._point_cache[edge_id] = point
+        return point
+
+    def decision_point(self, logical_id: str, edge_id: str) -> str | None:
+        if not edge_id:
+            return None
+        if edge_id.startswith(":"):
+            order = self.traveled_order.get(logical_id)
+            if not order:
+                return None
+            edge_id = order[-1]
+        if edge_id in self.pre_x_edges:
+            return PRE_X_POINT
+        return self._next_branch_point(edge_id)
+
+    def point_used(self, logical_id: str, edge_id: str) -> bool:
+        point = self.decision_point(logical_id, edge_id)
+        return point is not None and point in self.used_points.get(logical_id, {})
+
+    def majority_allowed(self, logical_id: str) -> bool:
+        return logical_id not in self.majority_done
+
+    def mark_success(self, logical_id: str, edge_id: str, reason: str) -> str:
+        point = self.decision_point(logical_id, edge_id)
+        if point is None:
+            raise AssertionError(f"per_junction: no decision point for {logical_id} on {edge_id!r}")
+        used = self.used_points.setdefault(logical_id, {})
+        if point in used:
+            raise AssertionError(
+                f"per_junction: second change at the same decision point: {logical_id} point={point}")
+        if reason == "majority" and logical_id in self.majority_done:
+            raise AssertionError(f"per_junction: second majority change: {logical_id}")
+        used[point] = reason
+        if reason == "majority":
+            self.majority_done.add(logical_id)
+        return point
+
+    def summary(self) -> dict[str, Any]:
+        return {
+            "point_rule": "next_branch",
+            "excluded_candidate_count": self.excluded_candidate_count,
+            "skipped_used_point_count": self.skipped_used_point_count,
+            "points_by_vehicle": {k: dict(v) for k, v in sorted(self.used_points.items())},
+        }
+
+
+# =========================
+# v3(C):経路情報の有効期限 route_info_ttl_s
+# =========================
+def route_info_is_valid(source_time, current_time: float, ttl_s: float | None) -> bool:
+    """表が有効 ⇔ current_time − source_time ≤ TTL(TTL なしなら常に有効)。"""
+    if ttl_s is None:
+        return True
+    if source_time is None:
+        return False
+    return float(current_time) - float(source_time) <= float(ttl_s) + 1e-9
 
 
 # =========================

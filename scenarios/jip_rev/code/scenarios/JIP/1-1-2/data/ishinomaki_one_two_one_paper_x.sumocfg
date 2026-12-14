@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<configuration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://sumo.dlr.de/xsd/sumoConfiguration.xsd">
+  <input>
+    <net-file value="ishinomaki_one_two_one_paper_x.net.xml" />
+    <route-files value="ishinomaki_one_two_one.rou.xml" />
+    <additional-files value="ishinomaki_one_two_one.add.xml,road_background_color.xml,tls_paper_x.add.xml" />
+  </input>
+</configuration>

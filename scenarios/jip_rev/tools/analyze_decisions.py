@@ -10,6 +10,8 @@
                  時刻ごとの表の値(経路 A・B の平均と差)
   分岐後       :承認された U ターンの回数・短縮時間・θ
   θ < 0 の運転者の数
+  v3(12/14):経路変更の車ごとの回数の分布(0/1/2/3/4 以上、raw.json から)、理由 × 種類、
+             走った edge に戻るため除いた候補の数、期限切れで使わなかった件数、判断に使った表の古さの最大値
 出力: decisions_summary.csv、decisions_timeline.csv、decisions.md
 """
 from __future__ import annotations
@@ -83,6 +85,32 @@ def analyze_run(run_dir: Path) -> dict:
                 postx_v[d["v_source"]].append(d.get("v_used"))
             if d.get("candidates"):
                 postx_gain.append(d.get("gain"))
+    # v3:経路変更の回数(raw.json)、候補の除外・期限切れ(decisions)
+    v3 = {"rc_dist": {}, "rc_reason_type": {}, "excluded_traveled": 0, "ttl_expired": 0, "used_info_age_max": None}
+    for d in recs:
+        if d.get("excluded_traveled"):
+            v3["excluded_traveled"] += int(d["excluded_traveled"])
+        if d["kind"] == "ttl_expired":
+            v3["ttl_expired"] += 1
+        elif d["kind"] in ("pre_x", "post_x", "post_x_majority", "majority_draw") and d.get("info_time") is not None:
+            age = d["t"] - d["info_time"]
+            v3["used_info_age_max"] = age if v3["used_info_age_max"] is None else max(v3["used_info_age_max"], age)
+    raw_path = run_dir / "raw.json"
+    if raw_path.is_file():
+        raw = json.loads(raw_path.read_text())
+        succ = [e for e in (raw.get("route_change_events") or []) if e.get("success")]
+        per_veh = defaultdict(int)
+        for e in succ:
+            per_veh[e["logical_vehicle_id"]] += 1
+        dist = defaultdict(int)
+        dist[0] = int(raw.get("num_vehicles") or 0) - len(per_veh)
+        for c in per_veh.values():
+            dist[min(c, 4)] += 1
+        v3["rc_dist"] = dict(dist)
+        rt = defaultdict(int)
+        for e in succ:
+            rt[f"{e['reason']}/{'forward' if e['change_type'] == 'route_change' else e['change_type']}"] += 1
+        v3["rc_reason_type"] = dict(rt)
     changed = [next(x for x in v if x["approved"]) for v in pre.values() if any(x["approved"] for x in v)]
     kept = [v[-1] for v in pre.values() if not any(x["approved"] for x in v)]
     return {
@@ -109,6 +137,7 @@ def analyze_run(run_dir: Path) -> dict:
         "postx_v_used": [v for vs in postx_v.values() for v in vs],
         "postx_v_source": {k: len(v) for k, v in postx_v.items()},
         "timeline": timeline,
+        "v3": v3,
     }
 
 
@@ -160,6 +189,14 @@ def main() -> int:
             "postx_v_used_median": med(cat("postx_v_used")),
             "postx_v_source": json.dumps({k: sum(r["postx_v_source"].get(k, 0) for r in rs)
                                           for k in sorted({k for r in rs for k in r["postx_v_source"]})}),
+            # v3:車ごとの回数の分布(1 回あたりの台数)、理由 × 種類(1 回あたり)、除外・期限切れ
+            **{f"rc_veh_{k}_per_run": mean([r["v3"]["rc_dist"].get(k, 0) for r in rs]) for k in (0, 1, 2, 3, 4)},
+            **{f"rc_{k.replace('/', '_')}_per_run": mean([r["v3"]["rc_reason_type"].get(k, 0) for r in rs])
+               for k in ("normalcy/forward", "normalcy/uturn", "majority/forward", "majority/uturn")},
+            "excluded_traveled_per_run": mean([r["v3"]["excluded_traveled"] for r in rs]),
+            "ttl_expired_per_run": mean([r["v3"]["ttl_expired"] for r in rs]),
+            "used_info_age_max": max((r["v3"]["used_info_age_max"] for r in rs
+                                      if r["v3"]["used_info_age_max"] is not None), default=None),
         })
         bins = defaultdict(list)
         for r in rs:
@@ -202,6 +239,16 @@ def main() -> int:
             f"| {s['condition']} | {s['variant']} | {s['majority_draws_per_run']} | {s['majority_follow_per_run']} | "
             f"{s['majority_gain_median']} | {s['majority_nonpositive_share']} | {s['majority_forward_total']} | "
             f"{s['postx_gain_median']} | {s['postx_v_used_median']} | {s['postx_v_source']} |")
+    lines += ["", "## 経路変更の回数と内訳(v3、1 回あたりの平均)", "",
+              "| 条件 | 版 | 0 回 | 1 回 | 2 回 | 3 回 | 4 回以上 | 正常性・前方 | 正常性・U ターン | 同調・前方 | 同調・U ターン | 除いた候補 | 期限切れ | 使った表の古さ(最大) |",
+              "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for s in summary:
+        lines.append(
+            f"| {s['condition']} | {s['variant']} | {s['rc_veh_0_per_run']} | {s['rc_veh_1_per_run']} | "
+            f"{s['rc_veh_2_per_run']} | {s['rc_veh_3_per_run']} | {s['rc_veh_4_per_run']} | "
+            f"{s['rc_normalcy_forward_per_run']} | {s['rc_normalcy_uturn_per_run']} | "
+            f"{s['rc_majority_forward_per_run']} | {s['rc_majority_uturn_per_run']} | "
+            f"{s['excluded_traveled_per_run']} | {s['ttl_expired_per_run']} | {s['used_info_age_max']} |")
     lines += ["", "- 分岐前の判断:経路 A の平均 − 経路 B の平均(短縮)> θ なら経路 B へ。U ターン:T_cur − U ターンの見積もり > θ。",
               "- 見送り時 = 分岐前で表を持って判断したが一度も変えなかった車の、最後の判断の値。",
               f"- 時刻ごとの表の値は decisions_timeline.csv({TIME_BIN} s ごと)。"]

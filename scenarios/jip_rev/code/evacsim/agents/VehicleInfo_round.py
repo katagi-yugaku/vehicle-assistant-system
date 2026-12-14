@@ -23,6 +23,26 @@ OriginType = Literal[
 ]
 CommunicationRound = Hashable
 
+# v3(C):経路情報(route_average_time)の有効期限 [s]。None なら元の動作(期限なし)。
+# runner が revision_options の route_info_ttl_s を入れる。
+ROUTE_INFO_TTL_S: float | None = None
+# 期限で送らなかった/送った件数(累計)と、送ったレコードの古さの最大値。
+TTL_STATS: dict = {"dtn_not_sent": 0, "dtn_sent": 0, "dtn_sent_max_age": None}
+# 直近の通信ラウンドの分(伝達ログ用)。execute_v2v_communication_round が毎ラウンド 0 に戻す。
+ROUND_TTL_STATS: dict = {"dtn_not_sent": 0, "dtn_sent": 0, "dtn_sent_max_age": None}
+
+
+def _route_record_expired(record: "InformationRecord", current_time: float) -> bool:
+    return float(current_time) - float(record.source_time) > float(ROUTE_INFO_TTL_S) + 1e-9
+
+
+def _note_ttl(key: str, age: float | None = None) -> None:
+    for stats in (TTL_STATS, ROUND_TTL_STATS):
+        stats[key] += 1
+        if age is not None:
+            prev = stats["dtn_sent_max_age"]
+            stats["dtn_sent_max_age"] = age if prev is None else max(prev, age)
+
 
 @dataclass(frozen=True)
 class InformationRecord:
@@ -255,14 +275,33 @@ class VehicleInfo:
         self,
         *,
         information_kinds: set[InformationKind] | None = None,
+        current_time: float | None = None,
     ) -> list[InformationRecord]:
-        """V2V+DTN用に、永続保持中のすべての有効情報を返す。"""
+        """V2V+DTN用に、永続保持中のすべての有効情報を返す。
+
+        v3(C):ROUTE_INFO_TTL_S があれば、期限切れの route_average_time は送らない
+        (_synthesize_missing_records_from_legacy で作ったレコードも同じ判定)。保持はしたまま。
+        """
         self._synthesize_missing_records_from_legacy()
         records: list[InformationRecord] = []
+        if ROUTE_INFO_TTL_S is None:
+            for kind, by_key in self._information_records.items():
+                if information_kinds is not None and kind not in information_kinds:
+                    continue
+                records.extend(record.detached() for record in by_key.values())
+            return records
+        if current_time is None:
+            raise ValueError("route_info_ttl_s is set but current_time was not given")
         for kind, by_key in self._information_records.items():
             if information_kinds is not None and kind not in information_kinds:
                 continue
-            records.extend(record.detached() for record in by_key.values())
+            for record in by_key.values():
+                if kind == "route_average_time":
+                    if _route_record_expired(record, current_time):
+                        _note_ttl("dtn_not_sent")
+                        continue
+                    _note_ttl("dtn_sent", float(current_time) - float(record.source_time))
+                records.append(record.detached())
         return records
 
     def apply_received_information_record(

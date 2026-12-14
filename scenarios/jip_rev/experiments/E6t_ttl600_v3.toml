@@ -1,0 +1,73 @@
+# E6t-ttl600-v3(任意):有効期限の感度。4 経路 × 2 条件 × 2 方式 × シード 1–50 = 200 回。TTL = 600 s のほかは E6r-v3 と同じ
+name = "E6t-ttl600-v3"
+description = "v3(任意): 4 経路、経路情報の有効期限 600 s"
+seed_start = 1
+seed_end = 50
+early_rate = 1.0
+v2v_rate = 1.0
+layouts = ["1-1-4"]
+aggregator = "aggregate_e2.py"
+
+[conditions.mu150_p010]
+config = "scenarios/JIP/configs/config_scenario_1.toml"
+expect = { active_route_change_threshold_center = 150.0, active_route_change_threshold_spread = 100.0, p_follow = 0.1 }
+
+[conditions.mu150_p030]
+config = "scenarios/JIP/configs/config_scenario_21.toml"
+expect = { active_route_change_threshold_center = 150.0, active_route_change_threshold_spread = 100.0, p_follow = 0.3 }
+
+[variants.v2v_only]
+communication_mode = "v2v_only"
+fix_origin_edge = true
+fix_pre_x_alternatives = true          # 2 経路では効果なし(runner が注記)。4 経路は分岐前の代替経路を表から選ぶ
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+theta_truncate_min = 0.0
+end_simulation_time = 4000
+tcur_speed_mode = "own_recent"
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true
+tcur_speed_since_signal = true
+majority_follow_mode = "best_maneuver"
+fix_forward_target_update = true
+save_raw = true
+log_decisions = true
+log_information = true
+log_sections = true
+route_change_policy = "per_junction"   # v3(B):判断地点ごとに 1 回・走った edge に戻らない・同調は 1 台 1 回
+route_info_ttl_s = 600.0               # v3(C):経路情報の有効期限(避難所の表の時間窓 W と同じ)
+tls_layout = "paper_xyz"                  # v3(A)
+
+[variants.v2v_dtn]
+communication_mode = "v2v_dtn"
+fix_origin_edge = true
+fix_pre_x_alternatives = true          # 2 経路では効果なし(runner が注記)。4 経路は分岐前の代替経路を表から選ぶ
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+theta_truncate_min = 0.0
+end_simulation_time = 4000
+tcur_speed_mode = "own_recent"
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true
+tcur_speed_since_signal = true
+majority_follow_mode = "best_maneuver"
+fix_forward_target_update = true
+save_raw = true
+log_decisions = true
+log_information = true
+log_sections = true
+route_change_policy = "per_junction"   # v3(B):判断地点ごとに 1 回・走った edge に戻らない・同調は 1 台 1 回
+route_info_ttl_s = 600.0               # v3(C):経路情報の有効期限(避難所の表の時間窓 W と同じ)
+tls_layout = "paper_xyz"                  # v3(A)
+
+[compare]
+pairs = [["v2v_only", "v2v_dtn"]]
+labels = { v2v_dtn = "Vehicular DTN", v2v_only = "V2V only" }

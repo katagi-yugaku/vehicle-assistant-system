@@ -13,6 +13,8 @@
   - fix_alternative_from_table = true のとき travel_time_offset = 0
   - [compare] の版名が定義にある、aggregator が tools/ にある
   - 実験ごとの修正フラグの一覧(E4 で使う一式と違う実験を目立たせる)
+  - v3:tls_layout = paper_x は 1-1-2 だけ、route_change_policy = per_junction は majority_follow_mode = best_maneuver、
+    route_info_ttl_s は round 単位の通信(v2v_only / v2v_dtn)と組み合わせる(revision_options.validate と同じ規則)
 終了コード: エラーがあれば 1。
 """
 from __future__ import annotations
@@ -38,7 +40,8 @@ FIX_KEYS = ["fix_origin_edge", "fix_pre_x_alternatives", "fix_alternative_from_t
             "travel_time_offset", "vehicle_max_speed", "free_flow_speed", "avg_window_s", "communication_mode",
             "end_simulation_time", "theta_truncate_min",
             "tcur_speed_mode", "tcur_speed_window_s", "tcur_speed_since_x", "tcur_speed_since_signal", "majority_follow_mode", "majority_require_positive_gain",
-            "tls_layout", "tls_yellow_s", "fix_forward_target_update"]
+            "tls_layout", "tls_yellow_s", "fix_forward_target_update",
+            "route_change_policy", "route_info_ttl_s"]
 
 
 def option_fields() -> set[str]:
@@ -93,7 +96,23 @@ def check(spec_path: Path, fields: set[str]) -> tuple[list[str], list[str], dict
             if cfg.get(k) != v:
                 err.append(f"[{cond}] {k}={cfg.get(k)!r}(expect {v!r})")
 
-    for var, flags in spec["variants"].items():
+    # v3:構成ごとの上書き([variants.<版>.by_layout."<構成>"])があれば、構成ごとに分けて調べる
+    expanded: dict[str, tuple[dict, list[str]]] = {}
+    for var, vflags in spec["variants"].items():
+        by_layout = vflags.get("by_layout") or {}
+        for lay in set(by_layout) - set(spec["layouts"]):
+            err.append(f"[{var}] by_layout の構成 {lay} が layouts にありません")
+        for lay, over in by_layout.items():
+            if set(over) & RUN_ARG_KEYS:
+                err.append(f"[{var}] by_layout.{lay} に {sorted(set(over) & RUN_ARG_KEYS)} は書けません")
+        base = {k: v for k, v in vflags.items() if k != "by_layout"}
+        if not by_layout:
+            expanded[var] = (base, list(spec["layouts"]))
+        else:
+            for lay in spec["layouts"]:
+                expanded[f"{var}@{lay}"] = ({**base, **(by_layout.get(lay) or {})}, [lay])
+
+    for var, (flags, var_layouts) in expanded.items():
         unknown = set(flags) - fields - RUN_ARG_KEYS
         if unknown:
             err.append(f"[{var}] 未知のフラグ {sorted(unknown)}(綴りを確認)")
@@ -102,7 +121,7 @@ def check(spec_path: Path, fields: set[str]) -> tuple[list[str], list[str], dict
             if overlap:
                 err.append(f"[{var}] {cond} の設定と重なるキー {sorted(overlap)}")
         mode = str(flags.get("communication_mode", "legacy")).lower()
-        for layout in spec["layouts"]:
+        for layout in var_layouts:
             modes = supported_modes(layout)
             if modes and mode not in modes:
                 err.append(f"[{var}] {layout} の runner は communication_mode={mode} に対応していません({modes})")
@@ -113,6 +132,22 @@ def check(spec_path: Path, fields: set[str]) -> tuple[list[str], list[str], dict
                 err.append(f"[{var}] {k}={flags[k]} は 0〜1")
         if not flags.get("save_raw"):
             warn.append(f"[{var}] save_raw がない(集計に raw.json が必要)")
+        # v3 の組み合わせ
+        tls = str(flags.get("tls_layout", "original")).lower()
+        if tls not in ("original", "paper_xyz", "paper_x"):
+            err.append(f"[{var}] tls_layout={tls}")
+        if tls == "paper_x" and any(l != "1-1-2" for l in var_layouts):
+            err.append(f"[{var}] tls_layout = paper_x は 1-1-2 専用(layouts={var_layouts})")
+        policy = str(flags.get("route_change_policy", "once")).lower()
+        if policy not in ("once", "per_junction"):
+            err.append(f"[{var}] route_change_policy={policy}")
+        if policy == "per_junction" and str(flags.get("majority_follow_mode", "legacy_uturn")) != "best_maneuver":
+            err.append(f"[{var}] route_change_policy = per_junction には majority_follow_mode = best_maneuver が必要")
+        if flags.get("route_info_ttl_s") is not None:
+            if not float(flags["route_info_ttl_s"]) > 0:
+                err.append(f"[{var}] route_info_ttl_s={flags['route_info_ttl_s']} は正の値")
+            if mode not in ("v2v_only", "v2v_dtn"):
+                err.append(f"[{var}] route_info_ttl_s は communication_mode = v2v_only / v2v_dtn のときだけ")
         missing_final = [k for k, v in FINAL_FIXES.items() if flags.get(k, None) != v]
         if missing_final and var not in ("off", "before"):
             warn.append(f"[{var}] E4 の修正一式と違う: {', '.join(missing_final)}")
@@ -127,7 +162,7 @@ def check(spec_path: Path, fields: set[str]) -> tuple[list[str], list[str], dict
 
     n = len(spec["layouts"]) * len(spec["conditions"]) * len(spec["variants"]) * seeds
     summary = {"name": spec["name"], "tasks": n,
-               "flags": {var: {k: flags.get(k, "-") for k in FIX_KEYS} for var, flags in spec["variants"].items()}}
+               "flags": {var: {k: flags.get(k, "-") for k in FIX_KEYS} for var, (flags, _) in expanded.items()}}
     return err, warn, summary
 
 
@@ -154,7 +189,8 @@ def main() -> int:
                 rows.append((summ["name"], var, *[str(fl[k]) for k in FIX_KEYS]))
     print("\n修正フラグの一覧(- は未指定 = 元の動作)")
     head = ("実験", "版", "origin_edge", "pre_x", "alt_table", "offset", "vmax", "v_free", "window", "comm", "end", "θ_min",
-            "tcur", "N", "sinceX", "sinceSig", "majority", "posgain", "tls", "yellow", "B4")
+            "tcur", "N", "sinceX", "sinceSig", "majority", "posgain", "tls", "yellow", "B4",
+            "route_change_policy", "route_info_ttl_s")
     print(" | ".join(head))
     for r in rows:
         print(" | ".join(r))

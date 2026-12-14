@@ -152,3 +152,22 @@ git -C ~/vehicle-assistant-system/scenarios/jip_rev status --short results/
   (新しい実験 ID になる)。成功分だけの集計は `results/<実験ID>/` に残る。
 - 集計だけやり直す:`runs/<実験ID>/frozen/tools/finalize_experiment.sh runs/<実験ID> --dry-run-mail`
 - 生データは自動では消さない。NAS の照合(`sha256 OK`)と結果の確認が済んだら `runs/<実験ID>` を手で消してよい。
+
+## 6v3. v3(2026-12-14):信号 X のみ(2 経路)・交差点ごとの経路変更・経路情報の有効期限
+v3 のフラグ:`tls_layout = "paper_x"`(1-1-2 専用)、`route_change_policy = "per_junction"`、`route_info_ttl_s = 300`。
+既定(フラグなし)は 4e811cf と同じ動作。構成ごとに違うフラグは `[variants.<版>.by_layout."<構成>"]` に書く
+(E2E_v3・E6n_v3 で信号を 1-1-2 = paper_x、1-1-4 = paper_xyz に分けるのに使う)。
+```bash
+cd ~/vehicle-assistant-system/scenarios/jip_rev
+git fetch origin && (cd ../.. && git archive origin/jip/revision-26S015f scenarios/jip_rev | tar -x)
+# 1. basic の 5 台の実行環境(sumo 1.20.0・import)と、12/10 以降の MaxRSS → --exclude と --mem の候補を出す
+tools/check_basic_nodes.sh
+# 2. E2E(16 回)を basic で。--exclude / --mem は 1. の出力に合わせる
+tools/server_run.sh experiments/e2e/E2E_v3.toml --partition basic --mem=2G --max-parallel 16
+python3 tools/e2e_check.py runs/<E2E の実験ID>                       # FAIL 0 であること
+grep -h host= runs/<E2E の実験ID>/slurm/task_*.out | grep -o 'host=[^ ]*' | sort | uniq -c   # 使われたノード
+# 3. 本実験の確認(投入しない)。タスク数 2500 / 2500 / 200(/ 200)
+for e in E6h_v3 E6r_v3 E6n_v3 E6t_ttl600_v3; do
+  tools/server_run.sh experiments/$e.toml --print-only --partition basic --mem=2G
+done
+```

@@ -22,6 +22,7 @@ try:
         VehicleInfo,
         information_record_is_preferred,
     )
+    import evacsim.agents.VehicleInfo_round as _vi_round
 except ImportError:  # 単体テスト・スタンドアロン実行用
     from VehicleInfo import (  # type: ignore
         InformationKind,
@@ -29,6 +30,7 @@ except ImportError:  # 単体テスト・スタンドアロン実行用
         VehicleInfo,
         information_record_is_preferred,
     )
+    import VehicleInfo as _vi_round  # type: ignore
 
 
 class CommunicationMode(str, Enum):
@@ -259,6 +261,10 @@ def execute_v2v_communication_round(
     components = _connected_components(adjacency)
 
     # 第1段階: 通信開始時点の送信可能情報をスナップショット化する。
+    # v3(C):有効期限があるときだけ、期限切れの経路情報を送らない(件数は ROUND_TTL_STATS)
+    ttl_on = _vi_round.ROUTE_INFO_TTL_S is not None
+    if ttl_on:
+        _vi_round.ROUND_TTL_STATS.update({"dtn_not_sent": 0, "dtn_sent": 0, "dtn_sent_max_age": None})
     source_snapshot: dict[str, tuple[InformationRecord, ...]] = {}
     for vehicle_id in participant_ids:
         vehicle_info = vehicle_info_by_id[vehicle_id]
@@ -266,6 +272,11 @@ def execute_v2v_communication_round(
             records = vehicle_info.get_forwardable_information_records(
                 communication_round,
                 information_kinds=selected_kinds,
+            )
+        elif ttl_on:
+            records = vehicle_info.get_dtn_transferable_information_records(
+                information_kinds=selected_kinds,
+                current_time=current_time,
             )
         else:
             records = vehicle_info.get_dtn_transferable_information_records(

@@ -94,6 +94,11 @@ def _tls_incoming_edges() -> frozenset:
     return _TLS_INCOMING_EDGES
 # 改訂(§9、案 B):同調で従う場合も、最短候補の短縮時間 > 0 のときだけ承認する。既定 False は元の動作。
 MAJORITY_REQUIRE_POSITIVE_GAIN: bool = False
+# v3(B):route_change_policy = "per_junction" のとき runner が入れる候補の絞り込み
+#   CANDIDATE_FILTER(logical_id, candidate) -> bool(False の候補を除く)。None なら元の動作。
+CANDIDATE_FILTER = None
+# v3(C):経路情報の有効期限 [s]。None なら元の動作(期限なし)。
+ROUTE_INFO_TTL_S: Optional[float] = None
 
 
 class OwnSpeedTracker:
@@ -2708,7 +2713,13 @@ def _merge_v2v_routes(
     """受信時刻を除き、最新側で上書きしながらroute情報を統合する。"""
     merged: dict[tuple[str, ...], dict] = {}
     raw = veh_info.get_avg_evac_time_by_route_by_recive_time() or {}
+    now = None
+    if ROUTE_INFO_TTL_S is not None:
+        # v3(C):期限切れの表は使わない(鍵は元の情報の時刻 = source_time)
+        now = float(traci.simulation.getTime())
     for receive_time in sorted(raw):
+        if now is not None and now - float(receive_time) > ROUTE_INFO_TTL_S + 1e-9:
+            continue
         route_dict = raw.get(receive_time) or {}
         for route, info in route_dict.items():
             route_tuple = tuple(route)
@@ -3575,6 +3586,13 @@ def evaluate_route_maneuver_decision(
             f"remaining_route={current_route.remaining_route_tuple}"
         )
 
+    # v3(B):per_junction のとき、走った edge に戻る候補を除く(正常性・同調とも)
+    excluded_traveled = None
+    if CANDIDATE_FILTER is not None:
+        count_before_traveled_filter = len(candidates)
+        candidates = [c for c in candidates if CANDIDATE_FILTER(logical_id, c)]
+        excluded_traveled = count_before_traveled_filter - len(candidates)
+
     candidates = _sort_candidates(candidates)
 
     best_candidate = candidates[0] if candidates else None
@@ -3630,6 +3648,7 @@ def evaluate_route_maneuver_decision(
                 "best_edge": best_candidate.edge_id if best_candidate is not None else None,
                 "veh_target": agent.get_target_shelter(),
                 "t_best": best_candidate.best_time if best_candidate is not None else None,
+                **({"excluded_traveled": excluded_traveled} if excluded_traveled is not None else {}),
                 **(log_extra or {}),
             })
         except Exception as exc:  # 記録の失敗で判断を止めない

@@ -105,12 +105,44 @@ def load_runs(run_root: Path, manifest: dict) -> list[dict]:
                     "rc_on_e0": s.get("success_by_from_edge", {}).get("E0", 0),
                     "raw_seed": raw.get("seed"),
                 })
+                row.update(v3_route_change_columns(raw))
                 if row["raw_seed"] != row["seed"]:
                     row["status"] = "SEED_MISMATCH"
                 if row["arrived"] != row["num_vehicles"]:
                     row["note"] = f"arrived {row['arrived']}/{row['num_vehicles']}"
             rows.append(row)
     return rows
+
+
+def v3_route_change_columns(raw: dict) -> dict:
+    """v3:経路変更の車ごとの回数の分布(0/1/2/3/4 以上)と、理由(正常性・同調)× 種類(前方・U ターン)。
+    route_change_events は save_raw のときだけ raw.json にある。TTL を使った回は期限切れの件数も。"""
+    out: dict = {}
+    events = raw.get("route_change_events")
+    if events is not None:
+        succ = [e for e in events if e.get("success")]
+        per_veh: dict[str, int] = defaultdict(int)
+        for e in succ:
+            per_veh[e.get("logical_vehicle_id")] += 1
+        n_veh = int(raw.get("num_vehicles") or len(per_veh))
+        dist = defaultdict(int)
+        for c in per_veh.values():
+            dist[min(c, 4)] += 1
+        out["rc_veh_0"] = n_veh - len(per_veh)
+        for k in (1, 2, 3):
+            out[f"rc_veh_{k}"] = dist.get(k, 0)
+        out["rc_veh_4plus"] = dist.get(4, 0)
+        for reason in ("normalcy", "majority"):
+            for ctype, label in (("route_change", "forward"), ("uturn", "uturn")):
+                out[f"rc_{reason}_{label}"] = sum(
+                    1 for e in succ if e.get("reason") == reason and e.get("change_type") == ctype)
+    ttl = raw.get("route_info_ttl")
+    if ttl:
+        out["ttl_decision_expired"] = ttl.get("decision_expired")
+        out["ttl_decision_expired_vehicles"] = ttl.get("decision_expired_vehicles")
+        out["ttl_dtn_not_sent"] = ttl.get("dtn_not_sent")
+        out["ttl_used_max_age"] = ttl.get("decision_used_max_age")
+    return out
 
 
 # 論文(aggregate_schubert_logs.py)と同じ車両 ID の正規化: init/newveh/ped の派生 ID を元の番号にまとめる
@@ -132,7 +164,11 @@ def load_vehicle_arrivals(run_dir: Path) -> dict[str, list[float]]:
 
 
 METRICS = ["completion_time", "mean_arrival_time", "route_changes", "rc_normalcy", "rc_majority",
-           "rc_uturn", "rc_forward", "e0_regeneration", "rc_on_e0"]
+           "rc_uturn", "rc_forward", "e0_regeneration", "rc_on_e0",
+           # v3:車ごとの回数の分布、理由 × 種類、期限切れ(列がない回は None のまま)
+           "rc_veh_0", "rc_veh_1", "rc_veh_2", "rc_veh_3", "rc_veh_4plus",
+           "rc_normalcy_forward", "rc_normalcy_uturn", "rc_majority_forward", "rc_majority_uturn",
+           "ttl_decision_expired", "ttl_dtn_not_sent"]
 
 
 def paper_completion(rs) -> tuple[float | None, float | None]:

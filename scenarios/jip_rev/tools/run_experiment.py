@@ -61,6 +61,13 @@ def toml_value(v) -> str:
     return json.dumps(str(v), ensure_ascii=False)
 
 
+def variant_flags_for_layout(flags: dict, layout: str) -> dict:
+    """v3:版のフラグに構成ごとの上書き([variants.<版>.by_layout."<構成>"])を当てる。
+    by_layout がなければ元のフラグのまま(既存の実験定義は変わらない)。"""
+    base = {k: v for k, v in flags.items() if k != "by_layout"}
+    return {**base, **((flags.get("by_layout") or {}).get(layout) or {})}
+
+
 def parse_seeds(text: str) -> list[int]:
     a, _, b = text.partition("-")
     return list(range(int(a), int(b or a) + 1))
@@ -197,6 +204,14 @@ def build(args) -> tuple[Path, dict]:
     # 版ごとの位置引数(早期避難率、通信可能な車両の割合)。版に書けばそれを、なければ実験全体の値を使う。
     run_args = {}
     for variant, flags in variants.items():
+        by_layout = flags.get("by_layout") or {}
+        unknown_layouts = set(by_layout) - set(spec["layouts"])
+        if unknown_layouts:
+            sys.exit(f"ERROR: {variant}: by_layout の構成 {sorted(unknown_layouts)} が layouts にありません")
+        for lay, over in by_layout.items():
+            bad = set(over) & set(RUN_ARG_KEYS)
+            if bad:
+                sys.exit(f"ERROR: {variant}: by_layout.{lay} に {sorted(bad)} は書けません(版の直下に書く)")
         ra = {k: float(flags.get(k, extra.get(k, spec.get(k, 1.0)))) for k in RUN_ARG_KEYS}
         for k, v in ra.items():
             if not 0.0 <= v <= 1.0:
@@ -225,7 +240,8 @@ def build(args) -> tuple[Path, dict]:
                 "p_follow": base_cfg.get("p_follow"),
             }
             for variant, flags in variants.items():
-                merged = {k: v for k, v in {**flags, **extra}.items() if k not in RUN_ARG_KEYS}
+                merged = {k: v for k, v in {**variant_flags_for_layout(flags, layout), **extra}.items()
+                          if k not in RUN_ARG_KEYS}
                 overlap = set(merged) & set(base_cfg)
                 if overlap:
                     sys.exit(f"ERROR: flags already defined in {cinfo['config']}: {sorted(overlap)}")
@@ -385,7 +401,8 @@ def main() -> int:
                    help="使わないノード(例: bach)。sbatch --exclude に渡す")
     p.add_argument("--sbatch-extra", action="append", default=[],
                    help="sbatch にそのまま足す引数(例: --sbatch-extra=--nice=0)。繰り返し可")
-    p.add_argument("--mem", default="4G")
+    p.add_argument("--mem", default="4G",
+                   help="1 タスクのメモリ(sbatch --mem)。既定 4G。集計ジョブは常に 4G")
     p.add_argument("--time-limit", default="02:00:00")
     p.add_argument("--runs-root", default="runs")
     p.add_argument("--python", default=os.environ.get("EVAC_PYTHON", "python3"))

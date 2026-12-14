@@ -1,0 +1,59 @@
+# E6n-v3:通信なし(基準線)。2 構成 × 2 条件 × シード 1–50 = 200 回。信号は構成ごと(by_layout)
+#   通信なしでは表を受け取らないので、経路変更は同調だけ(B の規則は効く、C は効かない)
+#   v3(2026-12-14、JIP 26-S015f 改訂 v3):A 2 経路の信号は X だけ(paper_x)/ 4 経路は X・Y・Z(paper_xyz)、
+#     B 経路変更は判断地点ごとに 1 回・走った edge に戻らない・同調は 1 台 1 回(per_junction)、
+#     C 経路情報の有効期限 300 s(route_info_ttl_s)。そのほかは v2 の本実験と同じ
+#   条件   : μθ = 50/100/150/200/250 s(σθ = 100 s、θ は 0 で切った切断正規分布)× P = 0.10〜0.30 の 25 条件
+#            (μθ = 50・100 は configs/rev_e4h_ext/、150〜250 は E4h_heatmap_v2 と同じ config_scenario_*)
+name = "E6n-v3"
+description = "v3: 通信なし(v2v_rate = 0)、2 経路・4 経路"
+seed_start = 1
+seed_end = 50
+early_rate = 1.0
+v2v_rate = 1.0
+layouts = ["1-1-2", "1-1-4"]
+aggregator = "aggregate_e2.py"
+
+[conditions.mu150_p010]
+config = "scenarios/JIP/configs/config_scenario_1.toml"
+expect = { active_route_change_threshold_center = 150.0, active_route_change_threshold_spread = 100.0, p_follow = 0.1 }
+
+[conditions.mu250_p030]
+config = "scenarios/JIP/configs/config_scenario_23.toml"
+expect = { active_route_change_threshold_center = 250.0, active_route_change_threshold_spread = 100.0, p_follow = 0.3 }
+
+[variants.none]
+communication_mode = "v2v_dtn"
+v2v_rate = 0.0
+fix_origin_edge = true
+fix_pre_x_alternatives = true          # 2 経路では効果なし(runner が注記)。4 経路は分岐前の代替経路を表から選ぶ
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+theta_truncate_min = 0.0
+end_simulation_time = 4000
+tcur_speed_mode = "own_recent"
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true
+tcur_speed_since_signal = true
+majority_follow_mode = "best_maneuver"
+fix_forward_target_update = true
+save_raw = true
+log_decisions = true
+log_information = true
+log_sections = true
+route_change_policy = "per_junction"   # v3(B):判断地点ごとに 1 回・走った edge に戻らない・同調は 1 台 1 回
+route_info_ttl_s = 300.0               # v3(C):経路情報の有効期限(避難所の表の時間窓 W と同じ)
+
+[variants.none.by_layout."1-1-2"]
+tls_layout = "paper_x"                 # v3(A):2 経路は X だけ
+
+[variants.none.by_layout."1-1-4"]
+tls_layout = "paper_xyz"               # 4 経路は X・Y・Z
+
+[compare]
+pairs = []
+labels = { none = "No communication" }

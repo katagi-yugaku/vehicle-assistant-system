@@ -21,6 +21,12 @@ e2e テストの判定(実験が終わった後に回す。SUMO は使わない)
   A1 集計結果(summary.csv、decision.md、[compare] があれば paired.csv、figs/*.png)がある
   A2 summary.csv の成功数 = raw.json のある回数
   D1 --compare-to:同じ (構成, 条件, 版, シード) の到着時刻と経路変更イベントが完全一致
+  --- v3(2026-12-14)---
+  N1 信号:1-1-2 + paper_x → {X}、paper_xyz → {X, Y, Z}、1-1-4 → {X, Y, Z}
+  R3 [RUN_CONFIG] の値は括弧の前までで比べる(1-1-4 の majority_follow_mode には注記が付く)
+  C1 経路変更の不変条件:route_change_policy = once なら 1 台 1 回。per_junction なら
+     (車, 判断地点) で 1 回・同調は車で 1 回・走った edge に戻る変更がない・分岐前区間(X)での変更は 1 回まで
+  T1 route_info_ttl_s があるとき:判断ログで使われた表の古さ ≤ TTL、DTN の伝達ログで送られたレコードの古さ ≤ TTL
 """
 from __future__ import annotations
 
@@ -133,8 +139,10 @@ def check_run(rep: Report, task: dict, variant_flags: dict, run_dir: Path) -> di
             miss.append("seed")
         for k, v in variant_flags.items():
             m = re.search(rf"\b{k}=(\S+)", line)
-            if m and not same(m.group(1), v):
-                miss.append(f"{k}={m.group(1)}(定義 {v})")
+            # v3:括弧の前までで比べる(1-1-4 は「majority_follow_mode=best_maneuver(1-1-4 は常に…)」)
+            got = m.group(1).split("(", 1)[0] if m else None
+            if m and not same(got, v):
+                miss.append(f"{k}={got}(定義 {v})")
         rep.fail("R3", scope, ", ".join(miss)) if miss else rep.ok("R3", scope)
 
     end = float(flags.get("end_simulation_time") or 3000)
@@ -175,22 +183,37 @@ def check_run(rep: Report, task: dict, variant_flags: dict, run_dir: Path) -> di
             rep.fail("F4", scope, "information.jsonl.gz がない")
     if flags.get("log_sections"):
         rep.ok("F4", scope) if raw.get("sections") else rep.fail("F4", scope, "sections が空")
-    check_rev1210(rep, scope, flags, run_dir, raw)
+    check_rev1210(rep, scope, flags, run_dir, raw, layout=task["layout"])
+    check_v3(rep, scope, flags, run_dir, raw)
     return raw
 
 
 PAPER_TLS = {"918333600", "2223514512", "2163628490"}
+X_TLS = "918333600"
 
 
-def check_rev1210(rep: Report, scope: str, flags: dict, run_dir: Path, raw: dict) -> None:
+def expected_tls(layout: str, tls_layout: str | None) -> set[str] | None:
+    """v3:期待する信号の集合(構成と tls_layout で決める)。original なら検査しない。"""
+    if tls_layout == "paper_x":
+        return {X_TLS} if layout == "1-1-2" else None     # 1-1-4 の paper_x は runner がエラーにする
+    if tls_layout == "paper_xyz":
+        return set(PAPER_TLS)
+    return None
+
+
+def check_rev1210(rep: Report, scope: str, flags: dict, run_dir: Path, raw: dict, *, layout: str = "") -> None:
     """改訂 12/10(revision/IMPL_TCUR_OWN_SPEED.md §4・§9.5・§10.4・§11.5・§12.5)の確認。"""
     out = run_dir / "run.out"
     text = out.read_text(errors="replace") if out.is_file() else ""
-    # N1:信号は X・Y・Z だけ
-    if flags.get("tls_layout") == "paper_xyz":
+    # N1:信号(1-1-2 + paper_x → {X}、paper_xyz・1-1-4 → {X, Y, Z})
+    want = expected_tls(layout or scope.split("/", 1)[0], flags.get("tls_layout"))
+    if flags.get("tls_layout") == "paper_x" and want is None:
+        rep.fail("N1", scope, "paper_x は 1-1-2 専用")
+    elif want is not None:
         m = re.search(r"traffic_lights=(\S+)", text)
         got = set(m.group(1).split(",")) if m else set()
-        rep.ok("N1", scope) if got == PAPER_TLS else rep.fail("N1", scope, f"信号 {sorted(got) or '記録なし'}")
+        rep.ok("N1", scope, f"{sorted(got)}") if got == want else \
+            rep.fail("N1", scope, f"信号 {sorted(got) or '記録なし'}(期待 {sorted(want)})")
     dec_path = run_dir / "decisions.jsonl.gz"
     if not dec_path.is_file():
         return
@@ -219,6 +242,108 @@ def check_rev1210(rep: Report, scope: str, flags: dict, run_dir: Path, raw: dict
         n_succ = ((raw.get("route_change_summary") or {}).get("success_by_reason") or {}).get("majority", 0)
         rep.ok("N5", scope, f"follow {n_follow} / 成功 {n_succ}") if n_succ <= n_follow else \
             rep.fail("N5", scope, f"follow {n_follow} < 同調の成功 {n_succ}")
+
+
+def _read_jsonl_gz(path: Path) -> list[dict]:
+    with gzip.open(path, "rt", encoding="utf-8") as f:
+        return [json.loads(l) for l in f if l.strip()]
+
+
+DECISION_KINDS_WITH_TABLE = ("pre_x", "post_x", "post_x_majority", "majority_draw")
+
+
+def check_v3(rep: Report, scope: str, flags: dict, run_dir: Path, raw: dict) -> None:
+    """v3(2026-12-14):経路変更の規則(C1)と経路情報の有効期限(T1)。"""
+    events = raw.get("route_change_events")
+    policy = flags.get("route_change_policy", "once")
+    # C1:経路変更の不変条件(save_raw のときだけ、イベントが raw.json にある)
+    if events is not None:
+        succ = [e for e in events if e.get("success")]
+        if policy == "once":
+            per_veh = defaultdict(int)
+            for e in succ:
+                per_veh[e["logical_vehicle_id"]] += 1
+            many = {k: v for k, v in per_veh.items() if v > 1}
+            rep.fail("C1", scope, f"2 回以上変更した車 {len(many)} 台") if many else \
+                rep.ok("C1", scope, f"once: {len(per_veh)} 台・{len(succ)} 回")
+        else:
+            info = raw.get("route_change_policy") or {}
+            points = info.get("route_change_points") or {}
+            probs = []
+            missing = [e["event_id"] for e in succ if e["event_id"] not in points]
+            if missing:
+                probs.append(f"判断地点の記録がない成功 {len(missing)} 件")
+            seen: dict[tuple[str, str], str] = {}
+            maj = defaultdict(int)
+            pre_x = defaultdict(int)
+            revisit = []
+            for e in succ:
+                p = points.get(e["event_id"])
+                if p is None:
+                    continue
+                if p.get("veh") != e["logical_vehicle_id"] or p.get("reason") != e["reason"]:
+                    probs.append(f"記録の食い違い {e['event_id']}")
+                key = (e["logical_vehicle_id"], p.get("point"))
+                if key in seen:
+                    probs.append(f"同じ判断地点で 2 回 {key}")
+                seen[key] = e["event_id"]
+                if e["reason"] == "majority":
+                    maj[e["logical_vehicle_id"]] += 1
+                if p.get("point") == "X":
+                    pre_x[e["logical_vehicle_id"]] += 1
+                if e["reason"] in ("normalcy", "majority") and p.get("revisit"):
+                    revisit.append(f"{e['event_id']}:{p.get('revisit')}")
+            if any(v > 1 for v in maj.values()):
+                probs.append(f"同調で 2 回以上 {sum(1 for v in maj.values() if v > 1)} 台")
+            if any(v > 1 for v in pre_x.values()):
+                probs.append(f"分岐前区間で 2 回以上 {sum(1 for v in pre_x.values() if v > 1)} 台")
+            if revisit:
+                probs.append(f"走った edge に戻る変更 {len(revisit)} 件 ({'; '.join(revisit[:3])})")
+            per_veh = defaultdict(int)
+            for e in succ:
+                per_veh[e["logical_vehicle_id"]] += 1
+            dist = defaultdict(int)
+            for v in per_veh.values():
+                dist[v] += 1
+            rep.fail("C1", scope, "; ".join(probs)) if probs else \
+                rep.ok("C1", scope, f"per_junction: {len(succ)} 回、車ごとの回数 {dict(sorted(dist.items()))}")
+    # T1:経路情報の有効期限
+    ttl = flags.get("route_info_ttl_s")
+    if ttl is None:
+        return
+    ttl = float(ttl)
+    probs = []
+    dec = run_dir / "decisions.jsonl.gz"
+    max_used = None
+    if dec.is_file():
+        for r in _read_jsonl_gz(dec):
+            if r.get("kind") in DECISION_KINDS_WITH_TABLE and r.get("info_time") is not None:
+                age = float(r["t"]) - float(r["info_time"])
+                max_used = age if max_used is None else max(max_used, age)
+        if max_used is not None and max_used > ttl + 1e-6:
+            probs.append(f"判断に使われた表の古さ {max_used:.0f} s > TTL")
+    info_path = run_dir / "information.jsonl.gz"
+    max_sent = None
+    if info_path.is_file() and flags.get("communication_mode") == "v2v_dtn":
+        for r in _read_jsonl_gz(info_path):
+            t = r.get("ttl")
+            if t is None:
+                probs.append("伝達ログに ttl の記録がない")
+                break
+            if t.get("dtn_sent_max_age") is not None:
+                max_sent = t["dtn_sent_max_age"] if max_sent is None else max(max_sent, t["dtn_sent_max_age"])
+        if max_sent is not None and max_sent > ttl + 1e-6:
+            probs.append(f"DTN で送られた表の古さ {max_sent:.0f} s > TTL")
+    rt = raw.get("route_info_ttl") or {}
+    if not rt:
+        probs.append("raw.json に route_info_ttl がない")
+    for k in ("decision_used_max_age", "dtn_sent_max_age"):
+        if rt.get(k) is not None and rt[k] > ttl + 1e-6:
+            probs.append(f"raw {k}={rt[k]} > TTL")
+    msg = (f"使った表の最大の古さ {max_used if max_used is None else round(max_used)} s / "
+           f"送った表の最大 {max_sent if max_sent is None else round(max_sent)} s / "
+           f"期限切れで使わなかった {rt.get('decision_expired')} 件・送らなかった {rt.get('dtn_not_sent')} 件")
+    rep.fail("T1", scope, "; ".join(probs)) if probs else rep.ok("T1", scope, msg)
 
 
 def check_results(rep: Report, results: Path, manifest: dict, n_raw: int) -> None:
@@ -290,7 +415,11 @@ def main() -> int:
     extra = manifest.get("extra_flags") or {}
     raws = 0
     for t in tasks:
-        vflags = {**variants.get(t["variant"], {}), **extra}
+        vf = variants.get(t["variant"], {})
+        # v3:構成ごとの上書き(by_layout)を当てる(run_experiment.variant_flags_for_layout と同じ)
+        vf = {**{k: v for k, v in vf.items() if k != "by_layout"},
+              **((vf.get("by_layout") or {}).get(t["layout"]) or {})}
+        vflags = {**vf, **extra}
         if check_run(rep, t, vflags, Path(t["run_dir"])) is not None:
             raws += 1
 
