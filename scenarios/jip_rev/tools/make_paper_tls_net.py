@@ -49,6 +49,34 @@ LAYOUTS = {
             Z: {"E18": 1, "-E19": 1, "-E38": 2},
         },
     ),
+    # v3(12/14 著者決定):X の現示を「現示 1 = E20 だけ、現示 2 = -E43 と -E22(U ターンで戻る車)」に組み替えた版
+    #   (tls_x_phase = "returns_together")。net は既存のものを使い、tlLogic の追加ファイルと sumocfg だけを作る。
+    #   元の組み方では -E43 → E22 の右折が現示 1 で E20 に譲るしかなく、経路 A から戻った車が X で 2〜8 分止まった。
+    "1-1-2-r": dict(
+        dir="1-1-2", base="ishinomaki_one_two_one", net_suffix="paper_tls",
+        suffix="paper_tls_ret", add="tls_paper_ret.add.xml",
+        phases={
+            X: {"E20": 1, "-E43": 2, "-E22": 2},
+            Y: {"E41": 1, "-E14": 1},
+            Z: {"E18": 1, "-E19": 1},
+        },
+    ),
+    "1-1-2-xr": dict(
+        dir="1-1-2", base="ishinomaki_one_two_one", net_suffix="paper_x",
+        suffix="paper_x_ret", add="tls_paper_x_ret.add.xml",
+        phases={
+            X: {"E20": 1, "-E43": 2, "-E22": 2},
+        },
+    ),
+    "1-1-4-r": dict(
+        dir="1-1-4", base="ishinomaki_one_four_one", net_suffix="paper_tls",
+        suffix="paper_tls_ret", add="tls_paper_ret.add.xml",
+        phases={
+            X: {"E20": 1, "-E43": 2, "-E22": 2},
+            Y: {"E41": 1, "E40": 2, "-E14": 2},
+            Z: {"E18": 1, "-E19": 1, "-E38": 2},
+        },
+    ),
     # v3:2 経路の Y・Z には交差道路がない(Y は E41→E14 の曲がり角、Z は E18↔E19 の直進だけ)ので信号は X だけ
     "1-1-2-x": dict(
         base="ishinomaki_one_two_one",
@@ -139,7 +167,7 @@ def write_cfg(src_cfg: Path, dst_cfg: Path, net_name: str, add_name: str) -> Non
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--layouts", default="1-1-2,1-1-4,1-1-2-x")
+    ap.add_argument("--layouts", default="1-1-2,1-1-4,1-1-2-x,1-1-2-r,1-1-2-xr,1-1-4-r")
     ap.add_argument("--check", action="store_true", help="生成せずに検査だけ")
     a = ap.parse_args()
     for layout in a.layouts.split(","):
@@ -147,11 +175,12 @@ def main() -> None:
         data = ROOT / spec.get("dir", layout) / "data"
         base = spec["base"]
         src_net = data / f"{base}.net.xml"
-        dst_net = data / f"{base}_{spec['suffix']}.net.xml"
+        # net_suffix があれば既存の net をそのまま使う(現示だけ違う版。netconvert は走らせない)
+        dst_net = data / f"{base}_{spec.get('net_suffix', spec['suffix'])}.net.xml"
         add = data / spec["add"]
         src_cfg = data / f"{base}.sumocfg"
         dst_cfg = data / f"{base}_{spec['suffix']}.sumocfg"
-        if not a.check:
+        if not a.check and "net_suffix" not in spec:
             run_netconvert(src_net, dst_net, spec["unset"], spec["tls_set"])
         MAJOR.clear()
         links = tls_links(dst_net)

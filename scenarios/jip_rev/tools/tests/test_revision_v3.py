@@ -78,6 +78,51 @@ def test_invalid_v3_flags(cfg):
         ro.options_from_config(cfg)
 
 
+def test_tls_x_phase_flag():
+    o = ro.options_from_config({})
+    assert o.tls_x_phase == "e20_with_a" and "tls_x_phase" not in o.as_dict()
+    o = ro.options_from_config({"tls_layout": "paper_x", "tls_x_phase": "returns_together"})
+    assert o.as_dict()["tls_x_phase"] == "returns_together"
+    for cfg in ({"tls_x_phase": "returns_together"},                       # 信号が original
+                {"tls_layout": "paper_xyz", "tls_x_phase": "both"}):
+        with pytest.raises(ValueError):
+            ro.options_from_config(cfg)
+
+
+def test_returns_together_tls_files():
+    """組み替えた X の現示:現示 1 は E20(linkIndex 4,5)だけ、現示 2 は -E43(0,1)と -E22(2,3)。"""
+    import xml.etree.ElementTree as ET
+    data = ROOT / "code/scenarios/JIP"
+    for add, cfg, net in [
+        ("1-1-2/data/tls_paper_x_ret.add.xml", "1-1-2/data/ishinomaki_one_two_one_paper_x_ret.sumocfg",
+         "ishinomaki_one_two_one_paper_x.net.xml"),
+        ("1-1-2/data/tls_paper_ret.add.xml", "1-1-2/data/ishinomaki_one_two_one_paper_tls_ret.sumocfg",
+         "ishinomaki_one_two_one_paper_tls.net.xml"),
+        ("1-1-4/data/tls_paper_ret.add.xml", "1-1-4/data/ishinomaki_one_four_one_paper_tls_ret.sumocfg",
+         "ishinomaki_one_four_one_paper_tls.net.xml"),
+    ]:
+        logic = {t.get("id"): [p.get("state") for p in t.iter("phase")]
+                 for t in ET.parse(data / add).getroot().iter("tlLogic")}
+        assert logic[X] == ["rrrrGG", "rrrryy", "Ggggrr", "yyyyrr"]
+        inp = ET.parse(data / cfg).getroot().find("input")
+        assert inp.find("net-file").get("value") == net
+        assert Path(add).name in inp.find("additional-files").get("value").split(",")
+        # 現示の秒数は元と同じ(青 35・黄 8)
+        durs = [p.get("duration") for t in ET.parse(data / add).getroot().iter("tlLogic") for p in t.iter("phase")]
+        assert set(durs) == {"35", "8"}
+
+
+def test_demand_flags():
+    o = ro.options_from_config({})
+    assert o.depart_interval_s is None and o.initial_route_b_share is None
+    assert "depart_interval_s" not in o.as_dict() and "initial_route_b_share" not in o.as_dict()
+    o = ro.options_from_config({"depart_interval_s": 4.0, "initial_route_b_share": 0.0})
+    assert o.as_dict()["depart_interval_s"] == 4.0 and o.as_dict()["initial_route_b_share"] == 0.0
+    for cfg in ({"depart_interval_s": 0}, {"initial_route_b_share": 1.5}, {"initial_route_b_share": -0.1}):
+        with pytest.raises(ValueError):
+            ro.options_from_config(cfg)
+
+
 def test_paper_x_only_for_two_routes():
     o = ro.options_from_config({"tls_layout": "paper_x"})
     ro.validate_layout(o, "1-1-2")

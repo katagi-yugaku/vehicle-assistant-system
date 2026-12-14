@@ -136,6 +136,12 @@ def v3_route_change_columns(raw: dict) -> dict:
             for ctype, label in (("route_change", "forward"), ("uturn", "uturn")):
                 out[f"rc_{reason}_{label}"] = sum(
                     1 for e in succ if e.get("reason") == reason and e.get("change_type") == ctype)
+    # v3:実際の最初の配分(避難所 B = E13 行きの台数)と最後の出発時刻
+    init = [v for k, v in (raw.get("vehicles") or {}).items() if str(k).startswith("init")]
+    if init:
+        out["init_to_b"] = sum(1 for v in init if (v.get("initial_route") or [""])[-1] == "E13")
+        deps = [v.get("depart_time") for v in init if v.get("depart_time") is not None]
+        out["last_depart_time"] = max(deps) if deps else None
     ttl = raw.get("route_info_ttl")
     if ttl:
         out["ttl_decision_expired"] = ttl.get("decision_expired")
@@ -168,7 +174,7 @@ METRICS = ["completion_time", "mean_arrival_time", "route_changes", "rc_normalcy
            # v3:車ごとの回数の分布、理由 × 種類、期限切れ(列がない回は None のまま)
            "rc_veh_0", "rc_veh_1", "rc_veh_2", "rc_veh_3", "rc_veh_4plus",
            "rc_normalcy_forward", "rc_normalcy_uturn", "rc_majority_forward", "rc_majority_uturn",
-           "ttl_decision_expired", "ttl_dtn_not_sent"]
+           "ttl_decision_expired", "ttl_dtn_not_sent", "init_to_b", "last_depart_time"]
 
 
 def paper_completion(rs) -> tuple[float | None, float | None]:

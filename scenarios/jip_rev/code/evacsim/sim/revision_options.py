@@ -45,6 +45,11 @@
 #                           (判断地点ごとに 1 回・走った edge に戻らない・同調は 1 台 1 回)
 #   route_info_ttl_s        経路情報(route_average_time)の有効期限 [s](未指定 = 期限なし = 元の動作)。
 #                           current_time − source_time > TTL の表は判断に使わず、DTN で送らない
+#   tls_x_phase             X の現示の組み方:"e20_with_a"(元:現示 1 = E20 と -E43、現示 2 = -E22)/
+#                           "returns_together"(現示 1 = E20 だけ、現示 2 = -E43 と -E22。U ターンで戻る車が
+#                           相手の経路へ譲らずに曲がれる)。paper_xyz / paper_x のときだけ。秒数は同じ
+#   depart_interval_s       出発間隔を一定 [s] にする(未指定 = 元:1 台目 4.0 s から 400 台目 3.0 s へ直線的に縮める)
+#   initial_route_b_share   最初に避難所 B(E13)へ向かう車の割合(未指定 = 元:設定ファイルの choice_shortest_route_rate)
 #   v3 のフラグは既定値のとき raw.json の flags に出さない(4e811cf と raw.json を完全一致させるため)。
 #
 # 注意:
@@ -83,8 +88,11 @@ TCUR_SPEED_MODES = ("edge_last_step", "own_recent")
 MAJORITY_FOLLOW_MODES = ("legacy_uturn", "best_maneuver")
 TLS_LAYOUTS = ("original", "paper_xyz", "paper_x")
 ROUTE_CHANGE_POLICIES = ("once", "per_junction")
+TLS_X_PHASES = ("e20_with_a", "returns_together")
 # v3 で足したフラグと既定値。既定値のときは as_dict()(raw.json の flags)に出さない。
-_V3_DEFAULTS: dict[str, Any] = {"route_change_policy": "once", "route_info_ttl_s": None}
+_V3_DEFAULTS: dict[str, Any] = {"route_change_policy": "once", "route_info_ttl_s": None,
+                                 "tls_x_phase": "e20_with_a", "depart_interval_s": None,
+                                 "initial_route_b_share": None}
 
 _BOOL_TRUE = {"1", "true", "yes", "on"}
 _BOOL_FALSE = {"0", "false", "no", "off"}
@@ -125,6 +133,9 @@ class RevisionOptions:
     fix_forward_target_update: bool = False
     route_change_policy: str = "once"
     route_info_ttl_s: float | None = None
+    tls_x_phase: str = "e20_with_a"
+    depart_interval_s: float | None = None
+    initial_route_b_share: float | None = None
     config_path: str | None = None
 
     @property
@@ -236,6 +247,12 @@ def options_from_config(cfg: dict) -> RevisionOptions:
         opts.route_change_policy = str(cfg["route_change_policy"]).strip().lower()
     if cfg.get("route_info_ttl_s") is not None:
         opts.route_info_ttl_s = float(cfg["route_info_ttl_s"])
+    if "tls_x_phase" in cfg:
+        opts.tls_x_phase = str(cfg["tls_x_phase"]).strip().lower()
+    if cfg.get("depart_interval_s") is not None:
+        opts.depart_interval_s = float(cfg["depart_interval_s"])
+    if cfg.get("initial_route_b_share") is not None:
+        opts.initial_route_b_share = float(cfg["initial_route_b_share"])
     validate(opts)
     return opts
 
@@ -291,6 +308,14 @@ def validate(opts: RevisionOptions) -> None:
     if opts.per_junction and opts.majority_follow_mode != "best_maneuver":
         # legacy_uturn(1-1-2 の元の同調)は候補の評価を通らないので「走った edge に戻らない」を入れられない
         raise ValueError("route_change_policy = 'per_junction' requires majority_follow_mode = 'best_maneuver'")
+    if opts.depart_interval_s is not None and not (math.isfinite(opts.depart_interval_s) and opts.depart_interval_s > 0):
+        raise ValueError(f"depart_interval_s must be positive: {opts.depart_interval_s}")
+    if opts.initial_route_b_share is not None and not 0.0 <= opts.initial_route_b_share <= 1.0:
+        raise ValueError(f"initial_route_b_share must be in [0, 1]: {opts.initial_route_b_share}")
+    if opts.tls_x_phase not in TLS_X_PHASES:
+        raise ValueError(f"tls_x_phase must be one of {TLS_X_PHASES}: {opts.tls_x_phase!r}")
+    if opts.tls_x_phase != "e20_with_a" and opts.tls_layout not in ("paper_xyz", "paper_x"):
+        raise ValueError("tls_x_phase = 'returns_together' requires tls_layout = 'paper_xyz' or 'paper_x'")
     if opts.route_info_ttl_s is not None:
         if not (math.isfinite(opts.route_info_ttl_s) and opts.route_info_ttl_s > 0):
             raise ValueError(f"route_info_ttl_s must be positive: {opts.route_info_ttl_s}")

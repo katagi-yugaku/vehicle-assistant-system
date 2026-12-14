@@ -187,6 +187,9 @@ PAPER_TLS_IDS = ("918333600", "2223514512", "2163628490")  # X, Y, Z
 if _REV.tls_layout == "paper_x":
     SUMO_CFG = DATA_DIR / "ishinomaki_one_two_one_paper_x.sumocfg"
     PAPER_TLS_IDS = ("918333600",)  # X
+# 改訂 v3(12/14):X の現示を「現示 1 = E20 だけ、現示 2 = -E43 と -E22」にした版(秒数は同じ)
+if _REV.tls_x_phase == "returns_together":
+    SUMO_CFG = DATA_DIR / (SUMO_CFG.stem + "_ret.sumocfg")
 
 # =========================
 # 1) シミュレーション基本設定・時間評価
@@ -2335,6 +2338,9 @@ if __name__ == "__main__":
         f"fix_forward_target_update={_REV.fix_forward_target_update}",
         f"route_change_policy={_REV.route_change_policy}",
         f"route_info_ttl_s={_REV.route_info_ttl_s}",
+        f"tls_x_phase={_REV.tls_x_phase}",
+        f"depart_interval_s={_REV.depart_interval_s}",
+        f"initial_route_b_share={_REV.initial_route_b_share}",
         f"sumo_cfg={SUMO_CFG.name}",
     )
     if _REV.fix_pre_x_alternatives:
@@ -2410,6 +2416,11 @@ if __name__ == "__main__":
     if _REV.tls_layout in ("paper_xyz", "paper_x"):
         from evacsim.sim.paper_tls import apply_paper_tls
         apply_paper_tls(PAPER_TLS_IDS, _REV.tls_green_s, _REV.tls_yellow_s)
+        if _REV.tls_x_phase != "e20_with_a":
+            _x_logic = [lg for lg in traci.trafficlight.getAllProgramLogics("918333600")
+                        if lg.programID == traci.trafficlight.getProgram("918333600")][0]
+            print(f"[RUN_CONFIG_NOTE] tls_x_phase={_REV.tls_x_phase} x_states="
+                  + ",".join(ph.state for ph in _x_logic.phases))
     # 改訂: 車両の最高速度(原稿 Table 1)。全車両が DEFAULT_VEHTYPE で生成される
     if _REV.vehicle_max_speed is not None:
         traci.vehicletype.setMaxSpeed("DEFAULT_VEHTYPE", float(_REV.vehicle_max_speed))
@@ -2453,6 +2464,9 @@ if __name__ == "__main__":
     probabilities_by_start_edge = {
         "E0": [1-CHICE_SHORTEST_ROUTE_RATE, CHICE_SHORTEST_ROUTE_RATE],
     }
+    # 改訂 v3(12/14):最初に避難所 B へ向かう割合(未指定なら設定ファイルの値。乱数の使い方は同じ)
+    if _REV.initial_route_b_share is not None:
+        probabilities_by_start_edge["E0"] = [1.0 - _REV.initial_route_b_share, _REV.initial_route_b_share]
 
     # 開始エッジごとの生成台数
     vehicle_count_by_start_edge = {
@@ -2499,6 +2513,9 @@ if __name__ == "__main__":
             end_interval,
             num=int(assigned_vehicle_num)
         )
+        # 改訂 v3(12/14):出発間隔を一定にする(未指定なら元の 4.0 → 3.0 s の直線)
+        if _REV.depart_interval_s is not None:
+            vehicle_intervals = np.full(int(assigned_vehicle_num), float(_REV.depart_interval_s))
 
         DEPART_TIME = 0.0
 

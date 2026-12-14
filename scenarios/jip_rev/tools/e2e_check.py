@@ -26,6 +26,9 @@ e2e テストの判定(実験が終わった後に回す。SUMO は使わない)
   R3 [RUN_CONFIG] の値は括弧の前までで比べる(1-1-4 の majority_follow_mode には注記が付く)
   C1 経路変更の不変条件:route_change_policy = once なら 1 台 1 回。per_junction なら
      (車, 判断地点) で 1 回・同調は車で 1 回・走った edge に戻る変更がない・分岐前区間(X)での変更は 1 回まで
+  N6 tls_x_phase = returns_together のとき、X の現示が「現示 1 = E20 だけ、現示 2 = -E43 と -E22」
+  N7 depart_interval_s があるとき最初の 10 台の出発間隔がその値、initial_route_b_share があるとき
+     最初の経路が避難所 B(E13)行きの割合が二項分布の ±4σ 以内(0 なら 0 台)
   T1 route_info_ttl_s があるとき:判断ログで使われた表の古さ ≤ TTL、DTN の伝達ログで送られたレコードの古さ ≤ TTL
 """
 from __future__ import annotations
@@ -214,6 +217,29 @@ def check_rev1210(rep: Report, scope: str, flags: dict, run_dir: Path, raw: dict
         got = set(m.group(1).split(",")) if m else set()
         rep.ok("N1", scope, f"{sorted(got)}") if got == want else \
             rep.fail("N1", scope, f"信号 {sorted(got) or '記録なし'}(期待 {sorted(want)})")
+    # N6(v3):X の現示の組み方。linkIndex 0,1 = -E43、2,3 = -E22、4,5 = E20(make_paper_tls_net.py の出力)
+    if flags.get("tls_x_phase", "e20_with_a") == "returns_together":
+        m = re.search(r"tls_x_phase=returns_together x_states=(\S+)", text)
+        want_states = "rrrrGG,rrrryy,Ggggrr,yyyyrr"
+        got_states = m.group(1) if m else None
+        rep.ok("N6", scope, got_states) if got_states == want_states else \
+            rep.fail("N6", scope, f"X の現示 {got_states or '記録なし'}(期待 {want_states})")
+    # N7(v3):出発間隔・最初の配分
+    init = sorted((v for k, v in (raw.get("vehicles") or {}).items() if k.startswith("init")),
+                  key=lambda v: v.get("depart_time") or 0)
+    if flags.get("depart_interval_s") is not None and init:
+        iv = float(flags["depart_interval_s"])
+        deps = [v.get("depart_time") for v in init[:10]]
+        gaps = [b - a for a, b in zip(deps, deps[1:])]
+        rep.ok("N7", scope, f"出発間隔 {gaps[:3]}") if all(abs(g - iv) < 1e-6 for g in gaps) else \
+            rep.fail("N7", scope, f"最初の出発間隔 {gaps}(期待 {iv})")
+    if flags.get("initial_route_b_share") is not None and init:
+        share = float(flags["initial_route_b_share"])
+        n = len(init)
+        nb = sum(1 for v in init if (v.get("initial_route") or [""])[-1] == "E13")
+        tol = 4 * (n * share * (1 - share)) ** 0.5 + 1
+        rep.ok("N7", scope, f"B へ {nb}/{n}") if abs(nb - n * share) <= tol else \
+            rep.fail("N7", scope, f"B へ {nb}/{n}(期待 {share:.0%})")
     dec_path = run_dir / "decisions.jsonl.gz"
     if not dec_path.is_file():
         return

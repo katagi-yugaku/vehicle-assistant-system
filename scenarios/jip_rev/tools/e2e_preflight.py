@@ -41,7 +41,7 @@ FIX_KEYS = ["fix_origin_edge", "fix_pre_x_alternatives", "fix_alternative_from_t
             "end_simulation_time", "theta_truncate_min",
             "tcur_speed_mode", "tcur_speed_window_s", "tcur_speed_since_x", "tcur_speed_since_signal", "majority_follow_mode", "majority_require_positive_gain",
             "tls_layout", "tls_yellow_s", "fix_forward_target_update",
-            "route_change_policy", "route_info_ttl_s"]
+            "route_change_policy", "route_info_ttl_s", "tls_x_phase", "depart_interval_s", "initial_route_b_share"]
 
 
 def option_fields() -> set[str]:
@@ -138,6 +138,15 @@ def check(spec_path: Path, fields: set[str]) -> tuple[list[str], list[str], dict
             err.append(f"[{var}] tls_layout={tls}")
         if tls == "paper_x" and any(l != "1-1-2" for l in var_layouts):
             err.append(f"[{var}] tls_layout = paper_x は 1-1-2 専用(layouts={var_layouts})")
+        if flags.get("depart_interval_s") is not None and not float(flags["depart_interval_s"]) > 0:
+            err.append(f"[{var}] depart_interval_s={flags['depart_interval_s']} は正の値")
+        if flags.get("initial_route_b_share") is not None and not 0 <= float(flags["initial_route_b_share"]) <= 1:
+            err.append(f"[{var}] initial_route_b_share={flags['initial_route_b_share']} は 0〜1")
+        xph = str(flags.get("tls_x_phase", "e20_with_a")).lower()
+        if xph not in ("e20_with_a", "returns_together"):
+            err.append(f"[{var}] tls_x_phase={xph}")
+        if xph == "returns_together" and tls not in ("paper_xyz", "paper_x"):
+            err.append(f"[{var}] tls_x_phase = returns_together には tls_layout = paper_xyz / paper_x が必要")
         policy = str(flags.get("route_change_policy", "once")).lower()
         if policy not in ("once", "per_junction"):
             err.append(f"[{var}] route_change_policy={policy}")
@@ -190,7 +199,7 @@ def main() -> int:
     print("\n修正フラグの一覧(- は未指定 = 元の動作)")
     head = ("実験", "版", "origin_edge", "pre_x", "alt_table", "offset", "vmax", "v_free", "window", "comm", "end", "θ_min",
             "tcur", "N", "sinceX", "sinceSig", "majority", "posgain", "tls", "yellow", "B4",
-            "route_change_policy", "route_info_ttl_s")
+            "route_change_policy", "route_info_ttl_s", "tls_x_phase", "depart_interval_s", "initial_route_b_share")
     print(" | ".join(head))
     for r in rows:
         print(" | ".join(r))

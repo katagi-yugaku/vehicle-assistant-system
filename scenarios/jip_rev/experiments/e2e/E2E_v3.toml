@@ -40,6 +40,8 @@ log_information = true
 log_sections = true
 route_change_policy = "per_junction"   # v3(B):判断地点ごとに 1 回・走った edge に戻らない・同調は 1 台 1 回
 route_info_ttl_s = 300.0               # v3(C):経路情報の有効期限(避難所の表の時間窓 W と同じ)
+tls_x_phase = "returns_together"      # v3(12/14):X の現示 1 = E20 だけ、現示 2 = U ターンで戻る車(-E43・-E22)
+depart_interval_s = 4.0               # v3(12/14):出発間隔 4.0 s 一定(元は 4.0 → 3.0 s の直線)
 
 [variants.v2v_only.by_layout."1-1-2"]
 tls_layout = "paper_x"                 # v3(A):2 経路は X だけ
@@ -71,6 +73,8 @@ log_information = true
 log_sections = true
 route_change_policy = "per_junction"   # v3(B):判断地点ごとに 1 回・走った edge に戻らない・同調は 1 台 1 回
 route_info_ttl_s = 300.0               # v3(C):経路情報の有効期限(避難所の表の時間窓 W と同じ)
+tls_x_phase = "returns_together"      # v3(12/14):X の現示 1 = E20 だけ、現示 2 = U ターンで戻る車(-E43・-E22)
+depart_interval_s = 4.0               # v3(12/14):出発間隔 4.0 s 一定(元は 4.0 → 3.0 s の直線)
 
 [variants.v2v_dtn.by_layout."1-1-2"]
 tls_layout = "paper_x"                 # v3(A):2 経路は X だけ
