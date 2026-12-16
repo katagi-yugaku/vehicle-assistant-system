@@ -1,0 +1,296 @@
+# E7f-pilot:T_cur の速度の下限(tcur_min_speed)の感度。v3 の共通フラグ(E6s-v3 と同じ、最初の配分は既定の 90/10)
+#   下限 1.8(現行。累積平均のときの名残)/ 1.0 / 0.5 / 0.12 m/s(60 s で車 1 台分 ≈ 7 m しか進まない = 停止とみなす)
+#   × 2 構成 × 2 条件(μθ = 100・250、P = 0.20)× 2 方式 × シード 1–10 = 320 回
+#   見るもの:分岐後の U ターン(正常性)の件数、DTN − V2V only の完了時刻・平均到着、判断時の T_cur と実際の残り時間
+name = "E7f-pilot"
+description = "T_cur speed floor sensitivity (1.8/1.0/0.5/0.12 m/s), 2-route and 4-route, V2V only / DTN"
+seed_start = 1
+seed_end = 10
+early_rate = 1.0
+v2v_rate = 1.0
+layouts = ["1-1-2", "1-1-4"]
+aggregator = "aggregate_e2.py"
+
+[conditions.mu100_p020]
+config = "scenarios/JIP/configs/rev_e4h_ext/config_e4h_mu100_p020.toml"
+expect = { active_route_change_threshold_center = 100.0, active_route_change_threshold_spread = 100.0, p_follow = 0.2 }
+
+[conditions.mu250_p020]
+config = "scenarios/JIP/configs/config_scenario_13.toml"
+expect = { active_route_change_threshold_center = 250.0, active_route_change_threshold_spread = 100.0, p_follow = 0.2 }
+
+[variants.only_f180]
+communication_mode = "v2v_only"
+tcur_min_speed = 1.8
+fix_origin_edge = true
+fix_pre_x_alternatives = true          # 2 経路では効果なし(runner が注記)。4 経路は分岐前の代替経路を表から選ぶ
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+theta_truncate_min = 0.0
+end_simulation_time = 4000
+tcur_speed_mode = "own_recent"
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true
+tcur_speed_since_signal = true
+majority_follow_mode = "best_maneuver"
+fix_forward_target_update = true
+save_raw = true
+log_decisions = true
+log_information = true
+log_sections = true
+route_change_policy = "per_junction"   # v3(B):判断地点ごとに 1 回・走った edge に戻らない・同調は 1 台 1 回
+route_info_ttl_s = 300.0               # v3(C):経路情報の有効期限(避難所の表の時間窓 W と同じ)
+tls_x_phase = "returns_together"      # v3(12/14):X の現示 1 = E20 だけ、現示 2 = U ターンで戻る車(-E43・-E22)
+depart_interval_s = 4.0               # v3(12/14):出発間隔 4.0 s 一定(元は 4.0 → 3.0 s の直線)
+
+[variants.only_f180.by_layout."1-1-2"]
+tls_layout = "paper_x"
+
+[variants.only_f180.by_layout."1-1-4"]
+tls_layout = "paper_xyz"
+
+[variants.dtn_f180]
+communication_mode = "v2v_dtn"
+tcur_min_speed = 1.8
+fix_origin_edge = true
+fix_pre_x_alternatives = true          # 2 経路では効果なし(runner が注記)。4 経路は分岐前の代替経路を表から選ぶ
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+theta_truncate_min = 0.0
+end_simulation_time = 4000
+tcur_speed_mode = "own_recent"
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true
+tcur_speed_since_signal = true
+majority_follow_mode = "best_maneuver"
+fix_forward_target_update = true
+save_raw = true
+log_decisions = true
+log_information = true
+log_sections = true
+route_change_policy = "per_junction"   # v3(B):判断地点ごとに 1 回・走った edge に戻らない・同調は 1 台 1 回
+route_info_ttl_s = 300.0               # v3(C):経路情報の有効期限(避難所の表の時間窓 W と同じ)
+tls_x_phase = "returns_together"      # v3(12/14):X の現示 1 = E20 だけ、現示 2 = U ターンで戻る車(-E43・-E22)
+depart_interval_s = 4.0               # v3(12/14):出発間隔 4.0 s 一定(元は 4.0 → 3.0 s の直線)
+
+[variants.dtn_f180.by_layout."1-1-2"]
+tls_layout = "paper_x"
+
+[variants.dtn_f180.by_layout."1-1-4"]
+tls_layout = "paper_xyz"
+
+[variants.only_f100]
+communication_mode = "v2v_only"
+tcur_min_speed = 1.0
+fix_origin_edge = true
+fix_pre_x_alternatives = true          # 2 経路では効果なし(runner が注記)。4 経路は分岐前の代替経路を表から選ぶ
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+theta_truncate_min = 0.0
+end_simulation_time = 4000
+tcur_speed_mode = "own_recent"
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true
+tcur_speed_since_signal = true
+majority_follow_mode = "best_maneuver"
+fix_forward_target_update = true
+save_raw = true
+log_decisions = true
+log_information = true
+log_sections = true
+route_change_policy = "per_junction"   # v3(B):判断地点ごとに 1 回・走った edge に戻らない・同調は 1 台 1 回
+route_info_ttl_s = 300.0               # v3(C):経路情報の有効期限(避難所の表の時間窓 W と同じ)
+tls_x_phase = "returns_together"      # v3(12/14):X の現示 1 = E20 だけ、現示 2 = U ターンで戻る車(-E43・-E22)
+depart_interval_s = 4.0               # v3(12/14):出発間隔 4.0 s 一定(元は 4.0 → 3.0 s の直線)
+
+[variants.only_f100.by_layout."1-1-2"]
+tls_layout = "paper_x"
+
+[variants.only_f100.by_layout."1-1-4"]
+tls_layout = "paper_xyz"
+
+[variants.dtn_f100]
+communication_mode = "v2v_dtn"
+tcur_min_speed = 1.0
+fix_origin_edge = true
+fix_pre_x_alternatives = true          # 2 経路では効果なし(runner が注記)。4 経路は分岐前の代替経路を表から選ぶ
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+theta_truncate_min = 0.0
+end_simulation_time = 4000
+tcur_speed_mode = "own_recent"
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true
+tcur_speed_since_signal = true
+majority_follow_mode = "best_maneuver"
+fix_forward_target_update = true
+save_raw = true
+log_decisions = true
+log_information = true
+log_sections = true
+route_change_policy = "per_junction"   # v3(B):判断地点ごとに 1 回・走った edge に戻らない・同調は 1 台 1 回
+route_info_ttl_s = 300.0               # v3(C):経路情報の有効期限(避難所の表の時間窓 W と同じ)
+tls_x_phase = "returns_together"      # v3(12/14):X の現示 1 = E20 だけ、現示 2 = U ターンで戻る車(-E43・-E22)
+depart_interval_s = 4.0               # v3(12/14):出発間隔 4.0 s 一定(元は 4.0 → 3.0 s の直線)
+
+[variants.dtn_f100.by_layout."1-1-2"]
+tls_layout = "paper_x"
+
+[variants.dtn_f100.by_layout."1-1-4"]
+tls_layout = "paper_xyz"
+
+[variants.only_f050]
+communication_mode = "v2v_only"
+tcur_min_speed = 0.5
+fix_origin_edge = true
+fix_pre_x_alternatives = true          # 2 経路では効果なし(runner が注記)。4 経路は分岐前の代替経路を表から選ぶ
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+theta_truncate_min = 0.0
+end_simulation_time = 4000
+tcur_speed_mode = "own_recent"
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true
+tcur_speed_since_signal = true
+majority_follow_mode = "best_maneuver"
+fix_forward_target_update = true
+save_raw = true
+log_decisions = true
+log_information = true
+log_sections = true
+route_change_policy = "per_junction"   # v3(B):判断地点ごとに 1 回・走った edge に戻らない・同調は 1 台 1 回
+route_info_ttl_s = 300.0               # v3(C):経路情報の有効期限(避難所の表の時間窓 W と同じ)
+tls_x_phase = "returns_together"      # v3(12/14):X の現示 1 = E20 だけ、現示 2 = U ターンで戻る車(-E43・-E22)
+depart_interval_s = 4.0               # v3(12/14):出発間隔 4.0 s 一定(元は 4.0 → 3.0 s の直線)
+
+[variants.only_f050.by_layout."1-1-2"]
+tls_layout = "paper_x"
+
+[variants.only_f050.by_layout."1-1-4"]
+tls_layout = "paper_xyz"
+
+[variants.dtn_f050]
+communication_mode = "v2v_dtn"
+tcur_min_speed = 0.5
+fix_origin_edge = true
+fix_pre_x_alternatives = true          # 2 経路では効果なし(runner が注記)。4 経路は分岐前の代替経路を表から選ぶ
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+theta_truncate_min = 0.0
+end_simulation_time = 4000
+tcur_speed_mode = "own_recent"
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true
+tcur_speed_since_signal = true
+majority_follow_mode = "best_maneuver"
+fix_forward_target_update = true
+save_raw = true
+log_decisions = true
+log_information = true
+log_sections = true
+route_change_policy = "per_junction"   # v3(B):判断地点ごとに 1 回・走った edge に戻らない・同調は 1 台 1 回
+route_info_ttl_s = 300.0               # v3(C):経路情報の有効期限(避難所の表の時間窓 W と同じ)
+tls_x_phase = "returns_together"      # v3(12/14):X の現示 1 = E20 だけ、現示 2 = U ターンで戻る車(-E43・-E22)
+depart_interval_s = 4.0               # v3(12/14):出発間隔 4.0 s 一定(元は 4.0 → 3.0 s の直線)
+
+[variants.dtn_f050.by_layout."1-1-2"]
+tls_layout = "paper_x"
+
+[variants.dtn_f050.by_layout."1-1-4"]
+tls_layout = "paper_xyz"
+
+[variants.only_f012]
+communication_mode = "v2v_only"
+tcur_min_speed = 0.12
+fix_origin_edge = true
+fix_pre_x_alternatives = true          # 2 経路では効果なし(runner が注記)。4 経路は分岐前の代替経路を表から選ぶ
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+theta_truncate_min = 0.0
+end_simulation_time = 4000
+tcur_speed_mode = "own_recent"
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true
+tcur_speed_since_signal = true
+majority_follow_mode = "best_maneuver"
+fix_forward_target_update = true
+save_raw = true
+log_decisions = true
+log_information = true
+log_sections = true
+route_change_policy = "per_junction"   # v3(B):判断地点ごとに 1 回・走った edge に戻らない・同調は 1 台 1 回
+route_info_ttl_s = 300.0               # v3(C):経路情報の有効期限(避難所の表の時間窓 W と同じ)
+tls_x_phase = "returns_together"      # v3(12/14):X の現示 1 = E20 だけ、現示 2 = U ターンで戻る車(-E43・-E22)
+depart_interval_s = 4.0               # v3(12/14):出発間隔 4.0 s 一定(元は 4.0 → 3.0 s の直線)
+
+[variants.only_f012.by_layout."1-1-2"]
+tls_layout = "paper_x"
+
+[variants.only_f012.by_layout."1-1-4"]
+tls_layout = "paper_xyz"
+
+[variants.dtn_f012]
+communication_mode = "v2v_dtn"
+tcur_min_speed = 0.12
+fix_origin_edge = true
+fix_pre_x_alternatives = true          # 2 経路では効果なし(runner が注記)。4 経路は分岐前の代替経路を表から選ぶ
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+theta_truncate_min = 0.0
+end_simulation_time = 4000
+tcur_speed_mode = "own_recent"
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true
+tcur_speed_since_signal = true
+majority_follow_mode = "best_maneuver"
+fix_forward_target_update = true
+save_raw = true
+log_decisions = true
+log_information = true
+log_sections = true
+route_change_policy = "per_junction"   # v3(B):判断地点ごとに 1 回・走った edge に戻らない・同調は 1 台 1 回
+route_info_ttl_s = 300.0               # v3(C):経路情報の有効期限(避難所の表の時間窓 W と同じ)
+tls_x_phase = "returns_together"      # v3(12/14):X の現示 1 = E20 だけ、現示 2 = U ターンで戻る車(-E43・-E22)
+depart_interval_s = 4.0               # v3(12/14):出発間隔 4.0 s 一定(元は 4.0 → 3.0 s の直線)
+
+[variants.dtn_f012.by_layout."1-1-2"]
+tls_layout = "paper_x"
+
+[variants.dtn_f012.by_layout."1-1-4"]
+tls_layout = "paper_xyz"
+
+[compare]
+pairs = [["only_f180", "dtn_f180"], ["only_f100", "dtn_f100"], ["only_f050", "dtn_f050"], ["only_f012", "dtn_f012"]]
+labels = { only_f180 = "V2V only (floor 1.8 m/s)", dtn_f180 = "DTN (floor 1.8 m/s)", only_f100 = "V2V only (floor 1.0 m/s)", dtn_f100 = "DTN (floor 1.0 m/s)", only_f050 = "V2V only (floor 0.5 m/s)", dtn_f050 = "DTN (floor 0.5 m/s)", only_f012 = "V2V only (floor 0.12 m/s)", dtn_f012 = "DTN (floor 0.12 m/s)" }
