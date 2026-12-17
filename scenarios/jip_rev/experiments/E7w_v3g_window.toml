@@ -1,0 +1,93 @@
+# E7w-v3g(2026-12-18):時間窓 W = 300 s の中に、各経路(特に Y–Z の道を通る 2 本と X→Z)の車が
+#   実際に到着しているかを確かめる 1 条件テスト(M2・R2-1 で「窓の中に到着がある」と本文に書くため)。
+#   条件 μθ = 100・P = 0.20(E6h-v3 の解析で使った代表条件)、2 構成 × 2 方式 × シード 1–10 = 40 回。
+#   設定は E2E-v3g と同じ。解析:python3 tools/check_window_arrivals.py runs/<ID>
+name = "E7w-v3g"
+description = "v3g: 時間窓内の到着の確認(μθ=100・P=0.20、2 経路・4 経路、V2V only / DTN、シード 1–10)"
+seed_start = 1
+seed_end = 10
+early_rate = 1.0
+v2v_rate = 1.0
+layouts = ["1-1-2", "1-1-4"]
+aggregator = "aggregate_e2.py"
+[conditions.mu100_p020]
+config = "scenarios/JIP/configs/rev_e4h_ext/config_e4h_mu100_p020.toml"
+expect = { active_route_change_threshold_center = 100.0, active_route_change_threshold_spread = 100.0, p_follow = 0.2 }
+
+[variants.v2v_only]
+communication_mode = "v2v_only"
+fix_origin_edge = true
+fix_pre_x_alternatives = true          # 2 経路では効果なし(runner が注記)。4 経路は分岐前の代替経路を表から選ぶ
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+theta_truncate_min = 0.0
+end_simulation_time = 4000
+tcur_speed_mode = "own_recent"
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true
+tcur_speed_since_signal = true
+majority_follow_mode = "best_maneuver"
+fix_forward_target_update = true
+save_raw = true
+log_decisions = true
+log_information = true
+log_sections = true
+route_change_policy = "per_junction"   # v3(B):判断地点ごとに 1 回・走った edge に戻らない・同調は 1 台 1 回
+route_info_ttl_s = 300.0               # v3(C):経路情報の有効期限(避難所の表の時間窓 W と同じ)
+tls_x_phase = "returns_together"      # v3(12/14):X の現示 1 = E20 だけ、現示 2 = U ターンで戻る車(-E43・-E22)
+depart_interval_s = 4.0               # v3(12/14):出発間隔 4.0 s 一定(元は 4.0 → 3.0 s の直線)
+tcur_min_speed = 0.12                  # v3f:T_cur の速度の下限(元 1.8)
+initial_alt_share = 0.1                # v3g:初期経路を固定台数で明示(2 経路 360/40、4 経路 340/20/20/20)
+require_table_for_candidates = true    # v3g:分岐後の候補も表に値がある経路だけ(分岐前と同じ規則)
+tcur_signal_wait = "separate"          # v3h:信号の流入 edge での停止を T_cur の窓から除き、止まっていれば赤の半分(21.5 s)を足す
+
+[variants.v2v_only.by_layout."1-1-2"]
+tls_layout = "paper_x"                 # v3(A):2 経路は X だけ
+
+[variants.v2v_only.by_layout."1-1-4"]
+tls_layout = "paper_xyz"               # 4 経路は X・Y・Z
+
+[variants.v2v_dtn]
+communication_mode = "v2v_dtn"
+fix_origin_edge = true
+fix_pre_x_alternatives = true          # 2 経路では効果なし(runner が注記)。4 経路は分岐前の代替経路を表から選ぶ
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+theta_truncate_min = 0.0
+end_simulation_time = 4000
+tcur_speed_mode = "own_recent"
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true
+tcur_speed_since_signal = true
+majority_follow_mode = "best_maneuver"
+fix_forward_target_update = true
+save_raw = true
+log_decisions = true
+log_information = true
+log_sections = true
+route_change_policy = "per_junction"   # v3(B):判断地点ごとに 1 回・走った edge に戻らない・同調は 1 台 1 回
+route_info_ttl_s = 300.0               # v3(C):経路情報の有効期限(避難所の表の時間窓 W と同じ)
+tls_x_phase = "returns_together"      # v3(12/14):X の現示 1 = E20 だけ、現示 2 = U ターンで戻る車(-E43・-E22)
+depart_interval_s = 4.0               # v3(12/14):出発間隔 4.0 s 一定(元は 4.0 → 3.0 s の直線)
+tcur_min_speed = 0.12                  # v3f:T_cur の速度の下限(元 1.8)
+initial_alt_share = 0.1                # v3g:初期経路を固定台数で明示(2 経路 360/40、4 経路 340/20/20/20)
+require_table_for_candidates = true    # v3g:分岐後の候補も表に値がある経路だけ(分岐前と同じ規則)
+tcur_signal_wait = "separate"          # v3h:信号の流入 edge での停止を T_cur の窓から除き、止まっていれば赤の半分(21.5 s)を足す
+
+[variants.v2v_dtn.by_layout."1-1-2"]
+tls_layout = "paper_x"                 # v3(A):2 経路は X だけ
+
+[variants.v2v_dtn.by_layout."1-1-4"]
+tls_layout = "paper_xyz"               # 4 経路は X・Y・Z
+
+[compare]
+pairs = [["v2v_only", "v2v_dtn"]]
+labels = { v2v_dtn = "Vehicular DTN", v2v_only = "V2V only" }

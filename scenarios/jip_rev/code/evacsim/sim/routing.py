@@ -59,6 +59,10 @@ UTURN_REQUIRE_OPPOSITE_EDGE: bool = False
 #   表の経路として使うのは、出発地の edge(ORIGIN_EDGE_ID)から始まる経路だけ
 #   (U ターン後に再生成された車の経路は使わない)。
 ALTERNATIVE_FROM_TABLE: bool = False
+# 改訂 v3g(2026-12-18、require_table_for_candidates):True のとき、分岐後の候補を共有された表に
+# 値がある経路に限る。前方変更は候補の経路そのものの表の値、U ターンは合流する表の経路
+# (_table_time_after_merge)がなければ候補にしない(元は自由流で見積もって候補にする)。
+REQUIRE_TABLE_FOR_CANDIDATES: bool = False
 # 改訂(log_decisions): 判断の記録先。None なら何もしない(結果は変えない)。
 DECISION_LOGGER = None
 
@@ -79,6 +83,13 @@ TCUR_SPEED_SINCE_SIGNAL: bool = False
 _TLS_INCOMING_EDGES: Optional[frozenset] = None
 _LAST_ROAD: dict = {}
 SIGNAL_PASS_TIME: dict = {}
+# 改訂 v3h(12/18、tcur_signal_wait、指示書 §15):"separate" のとき、信号の流入 edge で止まっていた時間を
+# 自車の平均速度の窓から除き、判断時に信号の手前で止まっていれば SIGNAL_WAIT_S(残りの赤の期待値)を足す。
+# "off"(既定)は元の動作。
+TCUR_SIGNAL_WAIT: str = "off"
+SIGNAL_WAIT_S: float = 0.0
+SIGNAL_STOP_SPEED: float = 0.1     # SUMO が停止とみなす速さ [m/s]
+SIGNAL_STOPPED_EXCLUDED: dict = {}  # 記録用:直近の速度計算で除いた信号待ちの秒数(車ごと)
 
 
 def _tls_incoming_edges() -> frozenset:
@@ -107,12 +118,13 @@ class OwnSpeedTracker:
     def __init__(self) -> None:
         self._hist: dict[str, "deque[tuple[float, float]]"] = {}
 
-    def record(self, veh_id: str, t: float, distance: float, keep_s: float) -> None:
+    def record(self, veh_id: str, t: float, distance: float, keep_s: float,
+               stopped_at_signal: bool = False) -> None:
         dq = self._hist.get(veh_id)
         if dq is None:
             dq = deque()
             self._hist[veh_id] = dq
-        dq.append((float(t), float(distance)))
+        dq.append((float(t), float(distance), bool(stopped_at_signal)))
         while dq and dq[0][0] < t - keep_s:
             dq.popleft()
 
@@ -121,22 +133,37 @@ class OwnSpeedTracker:
         for vid in [v for v in self._hist if v not in active]:
             del self._hist[vid]
 
-    def speed(self, veh_id: str, t: float, window_s: float, min_history_s: float, t_from=None):
+    def speed(self, veh_id: str, t: float, window_s: float, min_history_s: float, t_from=None,
+              exclude_signal_stops: bool = False):
         """(速度 or None, 使った窓の長さ)。記録が min_history_s 未満なら速度は None。
-        t_from を与えると、窓の始まりをその時刻より前にしない。"""
+        t_from を与えると、窓の始まりをその時刻より前にしない。
+        exclude_signal_stops(v3h)のとき、信号の流入 edge で止まっていたステップの時間を窓から除く
+        (除いた秒数は self.last_excluded_s)。"""
+        self.last_excluded_s = 0.0
         dq = self._hist.get(veh_id)
         if not dq:
             return None, 0.0
         start = t - window_s if t_from is None else max(t - window_s, float(t_from))
-        t_ref, d_ref = None, None
-        for tt, dd in dq:
-            if tt >= start:
-                t_ref, d_ref = tt, dd
+        t_ref, d_ref, i_ref = None, None, None
+        for i, rec in enumerate(dq):
+            if rec[0] >= start:
+                t_ref, d_ref, i_ref = rec[0], rec[1], i
                 break
         if t_ref is None:
             return None, 0.0
-        t_now, d_now = dq[-1]
+        t_now, d_now = dq[-1][0], dq[-1][1]
         span = t_now - t_ref
+        if exclude_signal_stops:
+            excluded = 0.0
+            prev_t = t_ref
+            for j, rec in enumerate(dq):
+                if j <= i_ref:
+                    continue
+                if len(rec) > 2 and rec[2]:
+                    excluded += rec[0] - prev_t
+                prev_t = rec[0]
+            self.last_excluded_s = excluded
+            span = span - excluded
         if span < min_history_s or span <= 0:
             return None, span
         return max(0.0, (d_now - d_ref) / span), span
@@ -153,12 +180,21 @@ def update_own_speed_tracker(veh_ids, current_time: float) -> None:
     if TCUR_SPEED_MODE != "own_recent":
         return
     keep = TCUR_SPEED_WINDOW_S + 1.0
+    sig_wait = TCUR_SIGNAL_WAIT == "separate"
+    tls_in_sw = _tls_incoming_edges() if sig_wait else frozenset()
     for vid in veh_ids:
         try:
             dist = float(traci.vehicle.getDistance(vid))
         except Exception:
             continue
-        OWN_SPEED_TRACKER.record(vid, float(current_time), dist, keep)
+        stopped = False
+        if sig_wait:
+            try:
+                stopped = (traci.vehicle.getRoadID(vid) in tls_in_sw
+                           and float(traci.vehicle.getSpeed(vid)) < SIGNAL_STOP_SPEED)
+            except Exception:
+                stopped = False
+        OWN_SPEED_TRACKER.record(vid, float(current_time), dist, keep, stopped_at_signal=stopped)
         if TCUR_SPEED_SINCE_X and vid not in POST_X_ENTRY_TIME:
             try:
                 road = traci.vehicle.getRoadID(vid)
@@ -196,8 +232,24 @@ def get_own_recent_speed(veh_id: str, current_time: float):
         t_from = POST_X_ENTRY_TIME.get(veh_id, float("inf"))   # まだ X を過ぎていなければ記録なし扱い
     if TCUR_SPEED_SINCE_SIGNAL and veh_id in SIGNAL_PASS_TIME:
         t_from = max(t_from if t_from is not None else -float("inf"), SIGNAL_PASS_TIME[veh_id])
-    return OWN_SPEED_TRACKER.speed(veh_id, float(current_time), TCUR_SPEED_WINDOW_S,
-                                   TCUR_SPEED_MIN_HISTORY_S, t_from=t_from)
+    res = OWN_SPEED_TRACKER.speed(veh_id, float(current_time), TCUR_SPEED_WINDOW_S,
+                                  TCUR_SPEED_MIN_HISTORY_S, t_from=t_from,
+                                  exclude_signal_stops=(TCUR_SIGNAL_WAIT == "separate"))
+    SIGNAL_STOPPED_EXCLUDED[veh_id] = getattr(OWN_SPEED_TRACKER, "last_excluded_s", 0.0)
+    return res
+
+
+def current_signal_wait(veh_id: str, current_edge_id: str) -> float:
+    """v3h:判断の時点で信号の流入 edge にいて止まっていれば SIGNAL_WAIT_S、そうでなければ 0。"""
+    if TCUR_SIGNAL_WAIT != "separate":
+        return 0.0
+    try:
+        if current_edge_id in _tls_incoming_edges() and \
+                float(traci.vehicle.getSpeed(veh_id)) < SIGNAL_STOP_SPEED:
+            return float(SIGNAL_WAIT_S)
+    except Exception:
+        pass
+    return 0.0
 ORIGIN_EDGE_ID: str = "E0"
 
 V2V_PREFIX_INITIAL_COMMON_PREFIX = ("E0", "E1", "E20")
@@ -2310,6 +2362,9 @@ class CurrentRouteEstimate:
     speed_source: str = ""
     speed_window_used: float = 0.0
     edge_speed: float = float("nan")
+    # v3h:信号の待ちの見込み(T_cur と、その信号を通る前方変更の候補に足す)と、窓から除いた信号待ち
+    signal_wait: float = 0.0
+    signal_stop_excluded: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -2641,8 +2696,9 @@ def _estimate_current_route_time(
             edge_speed = float(traci.edge.getLastStepMeanSpeed(current_edge_id))
         except Exception:
             pass
+    signal_wait = current_signal_wait(veh_id, current_edge_id)
     estimated_time = (
-        remaining_distance / current_speed
+        signal_wait + remaining_distance / current_speed
         if math.isfinite(remaining_distance) and remaining_distance >= 0.0
         else float("inf")
     )
@@ -2668,6 +2724,9 @@ def _estimate_current_route_time(
         speed_source=speed_source,
         speed_window_used=speed_window_used,
         edge_speed=edge_speed,
+        signal_wait=signal_wait,
+        signal_stop_excluded=float(SIGNAL_STOPPED_EXCLUDED.get(veh_id, 0.0))
+        if TCUR_SIGNAL_WAIT == "separate" else 0.0,
     )
 
 
@@ -2887,7 +2946,8 @@ def _time_from_current_to_divergence(
     if divergence_index < current_index:
         return float("inf"), float("inf"), tuple()
     if divergence_index == current_index:
-        return 0.0, 0.0, tuple()
+        # v3h:分岐点がこの edge の終点(信号)でも、曲がる前に信号を待つ
+        return current_route.signal_wait, 0.0, tuple()
 
     edges = tuple(
         current_route.route_tuple[current_index:divergence_index + 1]
@@ -2905,7 +2965,7 @@ def _time_from_current_to_divergence(
         return float("inf"), float("inf"), edges
 
     distance = current_remaining + following_distance
-    time_value = distance / current_route.current_speed
+    time_value = current_route.signal_wait + distance / current_route.current_speed
     return time_value, distance, edges
 
 
@@ -3040,6 +3100,16 @@ def _evaluate_forward_route(
         v2v_prefix_adjusted_time = (
             time_to_divergence + v2v_time_after_divergence
         )
+
+    if REQUIRE_TABLE_FOR_CANDIDATES and not _is_valid_positive_time(
+        v2v_prefix_adjusted_time
+    ):
+        # v3g:表に値のない経路は候補にしない
+        dprint(
+            "forward candidate skipped (no table value): "
+            f"route={alternative_route}"
+        )
+        return None
 
     if ALTERNATIVE_FROM_TABLE and _is_valid_positive_time(
         v2v_prefix_adjusted_time
@@ -3257,6 +3327,13 @@ def _evaluate_u_turn_candidate(
         )
         if table_detail is not None:
             u_turn_time = table_detail["time"]
+    if REQUIRE_TABLE_FOR_CANDIDATES and table_detail is None:
+        # v3g:合流する表の経路がない U ターンは候補にしない
+        dprint(
+            "U-turn candidate skipped (no table route to merge): "
+            f"route={route_edges}"
+        )
+        return None
     if not _is_valid_positive_time(u_turn_time):
         return None
 
@@ -3643,6 +3720,8 @@ def evaluate_route_maneuver_decision(
                 "v_source": current_route.speed_source,
                 "v_window": current_route.speed_window_used,
                 "v_edge": current_route.edge_speed,
+                "w_sig": current_route.signal_wait,
+                "v_stop_excl": current_route.signal_stop_excluded,
                 "maneuver": best_candidate.maneuver_type if best_candidate is not None else None,
                 "best_shelter": best_candidate.shelter_id if best_candidate is not None else None,
                 "best_edge": best_candidate.edge_id if best_candidate is not None else None,

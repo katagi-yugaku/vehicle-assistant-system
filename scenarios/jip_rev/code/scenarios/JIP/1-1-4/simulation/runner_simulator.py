@@ -206,6 +206,11 @@ PRE_X_SKIP_EDGES = (
 _routing_module.UTURN_REQUIRE_OPPOSITE_EDGE = _REV.fix_origin_edge
 # 改訂:分岐後の代替経路を原稿の式 (1) どおりに計算する(元は全区間を自由流)。
 _routing_module.ALTERNATIVE_FROM_TABLE = _REV.fix_alternative_from_table
+# 改訂 v3g(12/18):分岐後の候補を表に値がある経路に限る(既定 False = 元の動作)
+_routing_module.REQUIRE_TABLE_FOR_CANDIDATES = _REV.require_table_for_candidates
+# 改訂 v3h(12/18):信号の待ちを T_cur から分ける(既定 off = 元の動作)
+_routing_module.TCUR_SIGNAL_WAIT = _REV.tcur_signal_wait
+_routing_module.SIGNAL_WAIT_S = _rev.signal_wait_s(_REV) if _REV.tcur_signal_wait == "separate" else 0.0
 # 改訂: 判断の見積もりに使う自由流速度(元は 11.0)
 _routing_module.FREE_FLOW_SPEED = _REV.free_flow_speed
 # 改訂: 経路別平均の時間窓(未指定なら累積平均)
@@ -2484,6 +2489,9 @@ if __name__ == "__main__":
         f"tls_x_phase={_REV.tls_x_phase}",
         f"depart_interval_s={_REV.depart_interval_s}",
         f"initial_route_b_share={_REV.initial_route_b_share}",
+        f"initial_alt_share={_REV.initial_alt_share}",
+        f"require_table_for_candidates={_REV.require_table_for_candidates}",
+        f"tcur_signal_wait={_REV.tcur_signal_wait}",
         f"sumo_cfg={SUMO_CFG.name}",
     )
 
@@ -2664,7 +2672,37 @@ if __name__ == "__main__":
 
         DEPART_TIME = 0.0
 
+        # 改訂 v3g(12/18):initial_alt_share のとき、初期経路を routeID で明示し台数を固定する
+        initial_route_ids = None
+        if _REV.initial_alt_share is not None:
+            initial_route_ids = _rev.initial_route_sequence(
+                "1-1-4", _REV.initial_alt_share, int(assigned_vehicle_num), _REV.seed)
+            print(f"[INITIAL_ROUTES] {_rev.initial_route_counts('1-1-4', _REV.initial_alt_share, int(assigned_vehicle_num))}")
+
         for vehicle_index in range(int(assigned_vehicle_num)):
+            if initial_route_ids is not None:
+                initial_route_edges = list(traci.route.getEdges(initial_route_ids[vehicle_index]))
+                selected_end_edgeID = initial_route_edges[-1]
+                target_shelterID = find_shelterID_by_edgeID_by_shelterID(
+                    edgeID=selected_end_edgeID,
+                    edgeID_by_shelterID=edgeID_by_shelterID
+                )
+                if target_shelterID is None:
+                    raise ValueError(f"No shelter for initial route {initial_route_ids[vehicle_index]}")
+                VEHICLE_NUM, ROUTE_NUM, vehID_list_by_shelter, DEPART_TIME = \
+                    generate_init_vehID_with_route_edges(
+                        from_edgeID=start_edgeID,
+                        to_edgeID=selected_end_edgeID,
+                        shelterID=target_shelterID,
+                        generate_interval=float(vehicle_intervals[vehicle_index]),
+                        generate_route_count=ROUTE_NUM,
+                        generate_veh_count=VEHICLE_NUM,
+                        depart_time=DEPART_TIME,
+                        route_edges=initial_route_edges,
+                    )
+                vehID_list.extend(vehID_list_by_shelter)
+                continue
+
             selected_end_edgeID = choose_edge_by_probability(
                 edgeID_list=end_edgeID_list,
                 probabilities=probabilities

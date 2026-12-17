@@ -50,6 +50,19 @@
 #                           相手の経路へ譲らずに曲がれる)。paper_xyz / paper_x のときだけ。秒数は同じ
 #   depart_interval_s       出発間隔を一定 [s] にする(未指定 = 元:1 台目 4.0 s から 400 台目 3.0 s へ直線的に縮める)
 #   initial_route_b_share   最初に避難所 B(E13)へ向かう車の割合(未指定 = 元:設定ファイルの choice_shortest_route_rate)
+#   --- 2026-12-18 追加(v3g:4 経路の初期経路と候補の規則)---
+#   initial_alt_share       迂回側の初期割合 s。指定すると初期経路を routeID で明示し、台数を固定する
+#                           (各車の経路の順番だけを乱数で決める。乱数は seed から作る別系列)。
+#                           2 経路:E0_E16_0 = 1 − s、E0_E13_0 = s
+#                           4 経路:E0_E16_0 = 1 − 1.5 s、E0_E13_1 = E0_E13_0 = E0_E16_1 = s/2
+#                           (X での分かれ方も入口の割合も (1 − s) : s で 2 経路と同じ。s = 0.1 → 85/5/5/5)
+#                           未指定 = 元(行き先を確率で引き、経路は findRoute の最短経路)
+#   require_table_for_candidates  分岐後の候補を、共有された表に値がある経路に限る
+#                           (前方変更:候補の経路の表の値があるとき、U ターン:合流する表の経路があるとき)。
+#                           分岐前(select_pre_x_alternative)と同じ規則。未指定 = 元(表になければ自由流で見積もる)
+#   tcur_signal_wait        (v3h、指示書 §15)"off"(元)/ "separate":信号の流入 edge で止まっていた時間を
+#                           自車の平均速度の窓から除き、判断時に信号の手前で止まっていれば残りの赤の期待値
+#                           (赤 = 青 + 黄 の半分、paper の信号で 21.5 s)を T_cur とその信号を通る前方変更の候補に足す
 #   v3 のフラグは既定値のとき raw.json の flags に出さない(4e811cf と raw.json を完全一致させるため)。
 #
 # 注意:
@@ -92,7 +105,9 @@ TLS_X_PHASES = ("e20_with_a", "returns_together")
 # v3 で足したフラグと既定値。既定値のときは as_dict()(raw.json の flags)に出さない。
 _V3_DEFAULTS: dict[str, Any] = {"route_change_policy": "once", "route_info_ttl_s": None,
                                  "tls_x_phase": "e20_with_a", "depart_interval_s": None,
-                                 "initial_route_b_share": None}
+                                 "initial_route_b_share": None,
+                                 "initial_alt_share": None, "require_table_for_candidates": False,
+                                 "tcur_signal_wait": "off"}
 
 _BOOL_TRUE = {"1", "true", "yes", "on"}
 _BOOL_FALSE = {"0", "false", "no", "off"}
@@ -136,6 +151,9 @@ class RevisionOptions:
     tls_x_phase: str = "e20_with_a"
     depart_interval_s: float | None = None
     initial_route_b_share: float | None = None
+    initial_alt_share: float | None = None
+    require_table_for_candidates: bool = False
+    tcur_signal_wait: str = "off"
     config_path: str | None = None
 
     @property
@@ -253,6 +271,13 @@ def options_from_config(cfg: dict) -> RevisionOptions:
         opts.depart_interval_s = float(cfg["depart_interval_s"])
     if cfg.get("initial_route_b_share") is not None:
         opts.initial_route_b_share = float(cfg["initial_route_b_share"])
+    if cfg.get("initial_alt_share") is not None:
+        opts.initial_alt_share = float(cfg["initial_alt_share"])
+    if "require_table_for_candidates" in cfg:
+        opts.require_table_for_candidates = _to_bool(
+            "require_table_for_candidates", cfg["require_table_for_candidates"])
+    if "tcur_signal_wait" in cfg:
+        opts.tcur_signal_wait = str(cfg["tcur_signal_wait"]).strip().lower()
     validate(opts)
     return opts
 
@@ -312,6 +337,20 @@ def validate(opts: RevisionOptions) -> None:
         raise ValueError(f"depart_interval_s must be positive: {opts.depart_interval_s}")
     if opts.initial_route_b_share is not None and not 0.0 <= opts.initial_route_b_share <= 1.0:
         raise ValueError(f"initial_route_b_share must be in [0, 1]: {opts.initial_route_b_share}")
+    if opts.initial_alt_share is not None:
+        if not (math.isfinite(opts.initial_alt_share) and 0.0 <= opts.initial_alt_share <= 2.0 / 3.0):
+            raise ValueError(f"initial_alt_share must be in [0, 2/3]: {opts.initial_alt_share}")
+        if opts.initial_route_b_share is not None:
+            raise ValueError("initial_alt_share and initial_route_b_share cannot be used together")
+    if opts.require_table_for_candidates and not opts.fix_alternative_from_table:
+        raise ValueError("require_table_for_candidates requires fix_alternative_from_table = true")
+    if opts.tcur_signal_wait not in ("off", "separate"):
+        raise ValueError(f"tcur_signal_wait must be 'off' or 'separate': {opts.tcur_signal_wait!r}")
+    if opts.tcur_signal_wait == "separate":
+        if opts.tcur_speed_mode != "own_recent":
+            raise ValueError("tcur_signal_wait = 'separate' requires tcur_speed_mode = 'own_recent'")
+        if opts.tls_layout not in ("paper_xyz", "paper_x"):
+            raise ValueError("tcur_signal_wait = 'separate' requires tls_layout = 'paper_xyz' or 'paper_x'")
     if opts.tls_x_phase not in TLS_X_PHASES:
         raise ValueError(f"tls_x_phase must be one of {TLS_X_PHASES}: {opts.tls_x_phase!r}")
     if opts.tls_x_phase != "e20_with_a" and opts.tls_layout not in ("paper_xyz", "paper_x"):
@@ -322,6 +361,42 @@ def validate(opts: RevisionOptions) -> None:
         if not opts.round_based_communication:
             # legacy の表の鍵は受信時刻なので、元の情報の時刻で期限を判定できない
             raise ValueError("route_info_ttl_s requires communication_mode = 'v2v_only' or 'v2v_dtn'")
+
+
+INITIAL_ROUTE_IDS_BY_LAYOUT = {
+    "1-1-2": ("E0_E16_0", "E0_E13_0"),
+    "1-1-4": ("E0_E16_0", "E0_E13_1", "E0_E13_0", "E0_E16_1"),
+}
+
+
+def signal_wait_s(opts: RevisionOptions) -> float:
+    """v3h:残りの赤の期待値 = 赤の長さ / 2。paper の信号は 2 現示で、赤 = 相手の青 + 黄。"""
+    return (float(opts.tls_green_s) + float(opts.tls_yellow_s)) / 2.0
+
+
+def initial_route_counts(layout: str, alt_share: float, num_vehicles: int) -> list[tuple[str, int]]:
+    """v3g:initial_alt_share から経路ごとの初期台数を決める(端数は E0_E16_0 に寄せる)。"""
+    s = float(alt_share)
+    if layout == "1-1-2":
+        shares = [1.0 - s, s]
+    elif layout == "1-1-4":
+        shares = [1.0 - 1.5 * s, s / 2.0, s / 2.0, s / 2.0]
+    else:
+        raise ValueError(f"initial_alt_share is not defined for layout {layout!r}")
+    route_ids = INITIAL_ROUTE_IDS_BY_LAYOUT[layout]
+    counts = [int(math.floor(x * num_vehicles + 1e-9)) for x in shares]
+    counts[0] += int(num_vehicles) - sum(counts)
+    return list(zip(route_ids, counts))
+
+
+def initial_route_sequence(layout: str, alt_share: float, num_vehicles: int, seed) -> list[str]:
+    """v3g:台数を固定した初期経路の列(順番だけ乱数。グローバルの random は使わない)。"""
+    import random as _random
+    seq: list[str] = []
+    for route_id, n in initial_route_counts(layout, alt_share, num_vehicles):
+        seq.extend([route_id] * n)
+    _random.Random(0x5EED0000 + (int(seed) if seed is not None else 0)).shuffle(seq)
+    return seq
 
 
 def validate_layout(opts: RevisionOptions, layout: str) -> None:
