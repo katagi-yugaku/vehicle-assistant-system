@@ -1,0 +1,183 @@
+# E7h-v3f-B(2026-12-19):案 B の比較用。2 経路。E7h-v3f(案 A の本版 E7h-v3f-r2)と同じ設定で、同調だけ案 B(majority_require_positive_gain = true)。
+#   コードは案 A と同じ(フラグだけで切り替え)。指示書 IMPL_TCUR_OWN_SPEED.md §9・§16。
+# v3f(2026-12-16):E6h_v3.toml と同じで、T_cur の速度の下限 tcur_min_speed だけ 1.8 → 0.12 m/s に変更。
+#   1.8 は edge の瞬間平均速度を使っていたときの名残(元の MIN_ROUTE_EVALUATION_SPEED)。0.12 m/s は
+#   「60 s の窓で車 1 台分(車長 4.47 m + 最小車間 2.5 m ≈ 7 m)しか進まない = 停止」とみなす値。
+# E6h-v3:2 経路(1-1-2)の本実験(v3)。25 条件 × 2 方式 × シード 1–50 = 2,500 回
+#   v3(2026-12-14、JIP 26-S015f 改訂 v3):A 2 経路の信号は X だけ(paper_x)/ 4 経路は X・Y・Z(paper_xyz)、
+#     B 経路変更は判断地点ごとに 1 回・走った edge に戻らない・同調は 1 台 1 回(per_junction)、
+#     C 経路情報の有効期限 300 s(route_info_ttl_s)、X の現示は戻る車をまとめた組み方(tls_x_phase)、出発間隔 4.0 s 一定。そのほかは v2 の本実験と同じ
+#   条件   : μθ = 50/100/150/200/250 s(σθ = 100 s、θ は 0 で切った切断正規分布)× P = 0.10〜0.30 の 25 条件
+#            (μθ = 50・100 は configs/rev_e4h_ext/、150〜250 は E4h_heatmap_v2 と同じ config_scenario_*)
+name = "E7h-v3f-B"
+description = "本実験 v3: μθ × P ヒートマップ(2 経路、信号 X のみ)、V2V only / DTN(v3f: tcur_min_speed 0.12)"
+seed_start = 1
+seed_end = 50
+early_rate = 1.0
+v2v_rate = 1.0
+layouts = ["1-1-2"]
+aggregator = "aggregate_e2.py"
+
+[conditions.mu050_p010]
+config = "scenarios/JIP/configs/rev_e4h_ext/config_e4h_mu050_p010.toml"
+expect = { active_route_change_threshold_center = 50.0, active_route_change_threshold_spread = 100.0, p_follow = 0.1 }
+
+[conditions.mu100_p010]
+config = "scenarios/JIP/configs/rev_e4h_ext/config_e4h_mu100_p010.toml"
+expect = { active_route_change_threshold_center = 100.0, active_route_change_threshold_spread = 100.0, p_follow = 0.1 }
+
+[conditions.mu150_p010]
+config = "scenarios/JIP/configs/config_scenario_1.toml"
+expect = { active_route_change_threshold_center = 150.0, active_route_change_threshold_spread = 100.0, p_follow = 0.1 }
+
+[conditions.mu200_p010]
+config = "scenarios/JIP/configs/config_scenario_2.toml"
+expect = { active_route_change_threshold_center = 200.0, active_route_change_threshold_spread = 100.0, p_follow = 0.1 }
+
+[conditions.mu250_p010]
+config = "scenarios/JIP/configs/config_scenario_3.toml"
+expect = { active_route_change_threshold_center = 250.0, active_route_change_threshold_spread = 100.0, p_follow = 0.1 }
+
+[conditions.mu050_p015]
+config = "scenarios/JIP/configs/rev_e4h_ext/config_e4h_mu050_p015.toml"
+expect = { active_route_change_threshold_center = 50.0, active_route_change_threshold_spread = 100.0, p_follow = 0.15 }
+
+[conditions.mu100_p015]
+config = "scenarios/JIP/configs/rev_e4h_ext/config_e4h_mu100_p015.toml"
+expect = { active_route_change_threshold_center = 100.0, active_route_change_threshold_spread = 100.0, p_follow = 0.15 }
+
+[conditions.mu150_p015]
+config = "scenarios/JIP/configs/config_scenario_6.toml"
+expect = { active_route_change_threshold_center = 150.0, active_route_change_threshold_spread = 100.0, p_follow = 0.15 }
+
+[conditions.mu200_p015]
+config = "scenarios/JIP/configs/config_scenario_7.toml"
+expect = { active_route_change_threshold_center = 200.0, active_route_change_threshold_spread = 100.0, p_follow = 0.15 }
+
+[conditions.mu250_p015]
+config = "scenarios/JIP/configs/config_scenario_8.toml"
+expect = { active_route_change_threshold_center = 250.0, active_route_change_threshold_spread = 100.0, p_follow = 0.15 }
+
+[conditions.mu050_p020]
+config = "scenarios/JIP/configs/rev_e4h_ext/config_e4h_mu050_p020.toml"
+expect = { active_route_change_threshold_center = 50.0, active_route_change_threshold_spread = 100.0, p_follow = 0.2 }
+
+[conditions.mu100_p020]
+config = "scenarios/JIP/configs/rev_e4h_ext/config_e4h_mu100_p020.toml"
+expect = { active_route_change_threshold_center = 100.0, active_route_change_threshold_spread = 100.0, p_follow = 0.2 }
+
+[conditions.mu150_p020]
+config = "scenarios/JIP/configs/config_scenario_11.toml"
+expect = { active_route_change_threshold_center = 150.0, active_route_change_threshold_spread = 100.0, p_follow = 0.2 }
+
+[conditions.mu200_p020]
+config = "scenarios/JIP/configs/config_scenario_12.toml"
+expect = { active_route_change_threshold_center = 200.0, active_route_change_threshold_spread = 100.0, p_follow = 0.2 }
+
+[conditions.mu250_p020]
+config = "scenarios/JIP/configs/config_scenario_13.toml"
+expect = { active_route_change_threshold_center = 250.0, active_route_change_threshold_spread = 100.0, p_follow = 0.2 }
+
+[conditions.mu050_p025]
+config = "scenarios/JIP/configs/rev_e4h_ext/config_e4h_mu050_p025.toml"
+expect = { active_route_change_threshold_center = 50.0, active_route_change_threshold_spread = 100.0, p_follow = 0.25 }
+
+[conditions.mu100_p025]
+config = "scenarios/JIP/configs/rev_e4h_ext/config_e4h_mu100_p025.toml"
+expect = { active_route_change_threshold_center = 100.0, active_route_change_threshold_spread = 100.0, p_follow = 0.25 }
+
+[conditions.mu150_p025]
+config = "scenarios/JIP/configs/config_scenario_16.toml"
+expect = { active_route_change_threshold_center = 150.0, active_route_change_threshold_spread = 100.0, p_follow = 0.25 }
+
+[conditions.mu200_p025]
+config = "scenarios/JIP/configs/config_scenario_17.toml"
+expect = { active_route_change_threshold_center = 200.0, active_route_change_threshold_spread = 100.0, p_follow = 0.25 }
+
+[conditions.mu250_p025]
+config = "scenarios/JIP/configs/config_scenario_18.toml"
+expect = { active_route_change_threshold_center = 250.0, active_route_change_threshold_spread = 100.0, p_follow = 0.25 }
+
+[conditions.mu050_p030]
+config = "scenarios/JIP/configs/rev_e4h_ext/config_e4h_mu050_p030.toml"
+expect = { active_route_change_threshold_center = 50.0, active_route_change_threshold_spread = 100.0, p_follow = 0.3 }
+
+[conditions.mu100_p030]
+config = "scenarios/JIP/configs/rev_e4h_ext/config_e4h_mu100_p030.toml"
+expect = { active_route_change_threshold_center = 100.0, active_route_change_threshold_spread = 100.0, p_follow = 0.3 }
+
+[conditions.mu150_p030]
+config = "scenarios/JIP/configs/config_scenario_21.toml"
+expect = { active_route_change_threshold_center = 150.0, active_route_change_threshold_spread = 100.0, p_follow = 0.3 }
+
+[conditions.mu200_p030]
+config = "scenarios/JIP/configs/config_scenario_22.toml"
+expect = { active_route_change_threshold_center = 200.0, active_route_change_threshold_spread = 100.0, p_follow = 0.3 }
+
+[conditions.mu250_p030]
+config = "scenarios/JIP/configs/config_scenario_23.toml"
+expect = { active_route_change_threshold_center = 250.0, active_route_change_threshold_spread = 100.0, p_follow = 0.3 }
+
+[variants.v2v_only]
+communication_mode = "v2v_only"
+fix_origin_edge = true
+fix_pre_x_alternatives = true          # 2 経路では効果なし(runner が注記)。4 経路は分岐前の代替経路を表から選ぶ
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+theta_truncate_min = 0.0
+end_simulation_time = 4000
+tcur_speed_mode = "own_recent"
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true
+tcur_speed_since_signal = true
+tcur_min_speed = 0.12                  # v3f:T_cur の速度の下限(元 1.8)
+majority_follow_mode = "best_maneuver"
+majority_require_positive_gain = true   # 案 B:同調で従うのは、選んだ候補が今の経路より速い(短縮 > 0)ときだけ
+fix_forward_target_update = true
+save_raw = true
+log_decisions = true
+log_information = true
+log_sections = true
+route_change_policy = "per_junction"   # v3(B):判断地点ごとに 1 回・走った edge に戻らない・同調は 1 台 1 回
+route_info_ttl_s = 300.0               # v3(C):経路情報の有効期限(避難所の表の時間窓 W と同じ)
+tls_x_phase = "returns_together"      # v3(12/14):X の現示 1 = E20 だけ、現示 2 = U ターンで戻る車(-E43・-E22)
+depart_interval_s = 4.0               # v3(12/14):出発間隔 4.0 s 一定(元は 4.0 → 3.0 s の直線)
+tls_layout = "paper_x"                  # v3(A)
+
+[variants.v2v_dtn]
+communication_mode = "v2v_dtn"
+fix_origin_edge = true
+fix_pre_x_alternatives = true          # 2 経路では効果なし(runner が注記)。4 経路は分岐前の代替経路を表から選ぶ
+fix_alternative_from_table = true
+travel_time_offset = 0.0
+vehicle_max_speed = 9.0
+free_flow_speed = 9.0
+avg_window_s = 300.0
+avg_window_min_samples = 3
+theta_truncate_min = 0.0
+end_simulation_time = 4000
+tcur_speed_mode = "own_recent"
+tcur_speed_window_s = 60.0
+tcur_speed_since_x = true
+tcur_speed_since_signal = true
+tcur_min_speed = 0.12                  # v3f:T_cur の速度の下限(元 1.8)
+majority_follow_mode = "best_maneuver"
+majority_require_positive_gain = true   # 案 B:同調で従うのは、選んだ候補が今の経路より速い(短縮 > 0)ときだけ
+fix_forward_target_update = true
+save_raw = true
+log_decisions = true
+log_information = true
+log_sections = true
+route_change_policy = "per_junction"   # v3(B):判断地点ごとに 1 回・走った edge に戻らない・同調は 1 台 1 回
+route_info_ttl_s = 300.0               # v3(C):経路情報の有効期限(避難所の表の時間窓 W と同じ)
+tls_x_phase = "returns_together"      # v3(12/14):X の現示 1 = E20 だけ、現示 2 = U ターンで戻る車(-E43・-E22)
+depart_interval_s = 4.0               # v3(12/14):出発間隔 4.0 s 一定(元は 4.0 → 3.0 s の直線)
+tls_layout = "paper_x"                  # v3(A)
+
+[compare]
+pairs = [["v2v_only", "v2v_dtn"]]
+labels = { v2v_dtn = "Vehicular DTN", v2v_only = "V2V only" }
