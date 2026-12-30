@@ -104,7 +104,8 @@ def make_tasks(spec: dict, seeds=None, only_conditions=None) -> list[dict]:
 
 def git(*args) -> str | None:
     try:
-        return subprocess.run(["git", "-C", str(REPO_DIR), *args], check=True, capture_output=True,
+        # -C は使わない（計算機の git は -C のない古い版）
+        return subprocess.run(["git", *args], cwd=str(REPO_DIR), check=True, capture_output=True,
                               text=True).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return None
@@ -119,8 +120,8 @@ def freeze(run_root: Path, ref: str | None) -> dict:
         commit = git("rev-parse", ref)
         if commit is None:
             raise SystemExit(f"git ref not found: {ref}")
-        archive = subprocess.run(["git", "-C", str(REPO_DIR), "archive", commit, *[f"{rel}/{p}" for p in FROZEN_PARTS]],
-                                 check=True, capture_output=True).stdout
+        archive = subprocess.run(["git", "archive", commit, *[f"{rel}/{p}" for p in FROZEN_PARTS]],
+                                 cwd=str(REPO_DIR), check=True, capture_output=True).stdout
         subprocess.run(["tar", "-x", "-C", str(run_root / "frozen")], input=archive, check=True)
         return {"source": "git archive", "ref": ref, "commit": commit, "dirty": False, "status": []}
     for part in FROZEN_PARTS:
@@ -369,6 +370,8 @@ def main(argv=None) -> int:
         print(f"docker: {args.docker}（指紋 {args.docker_fingerprint}、tar {args.docker_tar}）")
     if frozen["dirty"]:
         print("注意: scenarios/zsn2027 に commit していない変更があります（manifest.json に記録しました）")
+    if frozen["commit"] is None:
+        print("注意: git の commit を取得できませんでした（各 run の run_config.json に commit が残りません）")
     if args.docker:
         print("事前確認: docker は login node で使えないので、計算 node の上で各タスクの冒頭に image の指紋を確かめます")
     elif not args.skip_preflight:

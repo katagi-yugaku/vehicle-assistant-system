@@ -130,3 +130,12 @@ def test_docker_prefix_extra_args():
     run_root = REPO_DIR / "scenarios" / "zsn2027" / "runs" / "never_created"
     prefix = rx.docker_prefix(_docker_args(docker_run_arg=["--userns=keep-id"]), run_root, network=False)
     assert prefix.count(" -v ") == 1 and prefix.endswith("--userns=keep-id zsn2027-sumo:1.20.0")
+
+
+def test_git_calls_do_not_use_dash_c():
+    """計算機の git は古く、-C（1.8.5 以降）がない。git は cwd で呼ぶ。"""
+    import re
+    for path in [*(ZSN_DIR / "code").rglob("*.py"), *(ZSN_DIR / "tools").rglob("*.py"), *(ZSN_DIR / "tools").glob("*.sh")]:
+        text = path.read_text(encoding="utf-8")
+        assert not re.search(r'"git",\s*"-C"|git -C ', text), path
+    assert rx.git("rev-parse", "HEAD")                                          # cwd で取れる

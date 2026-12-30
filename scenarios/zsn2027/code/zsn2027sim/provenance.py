@@ -37,7 +37,7 @@ def code_tree_hash() -> str:
 def _git(*args: str) -> str | None:
     try:
         out = subprocess.run(
-            ["git", "-C", str(REPO_DIR), *args],
+            ["git", *args], cwd=str(REPO_DIR),          # -C は git 1.8.5 以降（計算機の git は古い）
             check=True, capture_output=True, text=True,
         )
         return out.stdout.strip()

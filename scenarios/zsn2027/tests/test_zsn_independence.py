@@ -46,11 +46,11 @@ def test_dicomo2026_is_frozen():
     """凍結: git diff --stat -- scenarios/dicomo2026 が作業前（phase0 の記録）と同じ。"""
     baseline = (ZSN_DIR / "phase0" / "dicomo2026_diff_stat_before.txt").read_text(encoding="utf-8")
     current = subprocess.run(
-        ["git", "-C", str(REPO_DIR), "diff", "--stat", "--", "scenarios/dicomo2026"],
+        ["git", "diff", "--stat", "--", "scenarios/dicomo2026"], cwd=str(REPO_DIR),
         capture_output=True, text=True, check=True,
     ).stdout
     untracked = subprocess.run(
-        ["git", "-C", str(REPO_DIR), "status", "--porcelain", "--", "scenarios/dicomo2026"],
+        ["git", "status", "--porcelain", "--", "scenarios/dicomo2026"], cwd=str(REPO_DIR),
         capture_output=True, text=True, check=True,
     ).stdout
     assert current == baseline
