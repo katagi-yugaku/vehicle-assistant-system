@@ -21,10 +21,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential ca-certificates cmake curl libxerces-c-dev swig zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
 
+# source は GitHub の tag v1_20_0 から取る（sumo.dlr.de は 2026-12-31 に計算機からも Mac からも接続できなかった）。
+# sha256 は 2026-12-31 に Mac で取得した tarball の値。src/ は repository の sumo/（1.20.0）と、
+# GUI の描画（GUIBaseVehicle.cpp。headless の build には入らない）と下の PyInt の修正を除いて同じ
+ARG SUMO_TAG=v1_20_0
+ARG SUMO_SHA256=fa4beb16fbf783582fc722d8c1f4820bd399cba825d6c12cade6e499d5ff4d3f
 WORKDIR /opt
-RUN curl -fsSLO "https://sumo.dlr.de/releases/${SUMO_VERSION}/sumo-src-${SUMO_VERSION}.tar.gz" \
-    && tar -xzf "sumo-src-${SUMO_VERSION}.tar.gz" \
-    && rm "sumo-src-${SUMO_VERSION}.tar.gz"
+RUN curl -fsSL --retry 3 -o sumo.tar.gz "https://github.com/eclipse-sumo/sumo/archive/refs/tags/${SUMO_TAG}.tar.gz" \
+    && echo "${SUMO_SHA256}  sumo.tar.gz" | sha256sum -c - \
+    && mkdir "sumo-${SUMO_VERSION}" \
+    && tar -xzf sumo.tar.gz -C "sumo-${SUMO_VERSION}" --strip-components=1 \
+    && rm sumo.tar.gz \
+    && grep -q "set(PACKAGE_VERSION \"${SUMO_VERSION}\")" "sumo-${SUMO_VERSION}/CMakeLists.txt"
 
 WORKDIR /opt/sumo-${SUMO_VERSION}
 # SUMO 1.20.0 は新しい SWIG で消えた Python 2 の名前を使っている
