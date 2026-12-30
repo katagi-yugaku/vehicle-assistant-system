@@ -4,8 +4,9 @@
 # コード・地図・config は image に入れない。実行時に repository を同じ path で mount する
 # （tools/run_experiment.py --docker が mount と uid/gid を指定する）。
 #
-#   # repository root で（build の context は scenarios/zsn2027/docker だけなので速い。SUMO の build に 10〜20 分）
-#   docker build -t zsn2027-sumo:1.20.0 scenarios/zsn2027/docker
+#   # 計算機（login node では docker を使えない）: 計算 node の上で build し、tar と指紋を共有の home に置く
+#   sbatch -p ubuntu -w chopin scenarios/zsn2027/tools/build_docker_image.sh
+#   # docker を使える machine で直接: docker build -t zsn2027-sumo:1.20.0 scenarios/zsn2027/docker
 #
 # 1 段目で SUMO を source から build し、2 段目には sumo・tools（libsumo を含む）・data だけを copy する。
 # build の手順は docker/Dockerfile.ijdr（作業ツリーの版）と同じ。
@@ -63,5 +64,11 @@ RUN python3 --version \
     && sumo --version | head -1 \
     && python3 -c "import sys; sys.path.append('/opt/sumo-1.20.0/tools'); import libsumo, traci, numpy; \
 print('libsumo', libsumo.getVersion(), 'numpy', numpy.__version__)"
+
+# image の指紋: SUMO・libsumo の binary と Python の package の sha256。tools/run_experiment.py --docker は、
+# 各 node の image がこの指紋で投入時と一致するかを確かめる（docker の image ID は image store によって表し方が違う）
+RUN { sha256sum /opt/sumo-1.20.0/bin/sumo /opt/sumo-1.20.0/tools/libsumo/*.so; python3 --version; \
+      python3 -m pip freeze --all; } | sha256sum | cut -c1-16 | sed 's/^/sumo1.20.0-/' > /opt/zsn2027-image.fingerprint \
+    && cat /opt/zsn2027-image.fingerprint
 
 WORKDIR /tmp

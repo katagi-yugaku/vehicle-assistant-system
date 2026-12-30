@@ -73,24 +73,28 @@ def test_local_run_end_to_end(tmp_path):
 
 def _docker_args(**kw):
     import argparse
-    base = dict(partition="ubuntu", exclude=None, sbatch_extra=[], name="t", max_parallel=32, mem="2G",
-                time="00:30:00", container=None, docker="zsn2027-sumo:1.20.0", docker_tar=None, docker_run_arg=[],
-                docker_image_id="sha256:abc", dry_run_mail=False)
+    base = dict(partition="ubuntu", exclude="elgar", sbatch_extra=[], name="t", max_parallel=32, mem="2G",
+                time="00:30:00", container=None, docker="zsn2027-sumo:1.20.0", docker_tar="/share/zsn.tar",
+                docker_run_arg=[], docker_fingerprint="sumo1.20.0-abc", dry_run_mail=False)
     base.update(kw)
     return argparse.Namespace(**base)
 
 
-def test_docker_scripts_mount_repo_and_check_image(tmp_path):
+def test_docker_scripts_mount_repo_and_check_fingerprint(tmp_path):
     run_root = tmp_path / "run"
     run_root.mkdir()
-    rx.write_slurm(run_root, [{"index": i} for i in (1, 2, 3)], _docker_args(docker_tar="/share/zsn.tar"))
+    cmds = rx.write_slurm(run_root, [{"index": i} for i in (1, 2, 3)], _docker_args())
+    assert all("--exclude=elgar" in c for c in cmds)
     task = (run_root / "slurm" / "array_1.sh").read_text()
     final = (run_root / "slurm" / "finalize.sh").read_text()
     for script in (task, final):
-        assert '[ "$have" != sha256:abc ]' in script and "exit 3" in script      # 投入時と同じ image か
+        assert 'export PATH="$PATH:/snap/bin"' in script                         # snap 版の docker
+        assert "cat zsn2027-sumo:1.20.0 /opt/zsn2027-image.fingerprint" in script
+        assert '[ "$have" != sumo1.20.0-abc ]' in script and "exit 3" in script
         assert "docker load -i /share/zsn.tar" in script and "flock" in script
         assert f"-v {REPO_DIR}:{REPO_DIR}" in script and f"-v {tmp_path}:{tmp_path}" in script
         assert "--user $(id -u):$(id -g)" in script and "SUMO_HOME" not in script
+        assert "image inspect --format" not in script                             # image ID は比べない
     run_line = task.strip().splitlines()[-1]
     assert run_line.startswith("docker run --rm --init") and "--network none" in run_line
     assert "--cpus 1 --memory 2G" in run_line and "--hostname $(hostname)" in run_line
@@ -101,10 +105,28 @@ def test_docker_scripts_mount_repo_and_check_image(tmp_path):
     assert "finalize_experiment.py" in final_line
 
 
-def test_docker_without_tar_and_extra_args(tmp_path):
+def test_docker_requires_tar_and_fingerprint(tmp_path):
+    with __import__("pytest").raises(SystemExit, match="--docker-tar"):
+        rx.main([str(ZSN_DIR / "experiments" / "smoke.toml"), "--docker", "img", "--print-only",
+                 "--runs-root", str(tmp_path)])
+    tar = tmp_path / "img.tar"
+    tar.write_bytes(b"")
+    with __import__("pytest").raises(SystemExit, match="fingerprint"):
+        rx.read_docker_fingerprint(str(tar))
+    (tmp_path / "img.tar.fingerprint").write_text("sumo1.20.0-0123\n")
+    assert rx.read_docker_fingerprint(str(tar)) == "sumo1.20.0-0123"
+    env = dict(os.environ, ZSN_USE_CURRENT_PYTHON="1")
+    result = subprocess.run([sys.executable, str(ZSN_DIR / "tools" / "run_experiment.py"),
+                             str(ZSN_DIR / "experiments" / "smoke.toml"), "--docker", "zsn2027-sumo:1.20.0",
+                             "--docker-tar", str(tar), "--exclude", "elgar", "--print-only",
+                             "--runs-root", str(tmp_path / "runs"), "--name", "t"], capture_output=True, text=True, env=env)
+    assert result.returncode == 0, result.stdout + result.stderr                # login node で docker を呼ばない
+    assert "指紋 sumo1.20.0-0123" in result.stdout and "--exclude=elgar" in result.stdout
+    manifest = json.loads(next((tmp_path / "runs").iterdir()).joinpath("manifest.json").read_text())
+    assert manifest["args"]["docker_fingerprint"] == "sumo1.20.0-0123"
+
+
+def test_docker_prefix_extra_args():
     run_root = REPO_DIR / "scenarios" / "zsn2027" / "runs" / "never_created"
     prefix = rx.docker_prefix(_docker_args(docker_run_arg=["--userns=keep-id"]), run_root, network=False)
-    assert f"--user {os.getuid()}:{os.getgid()}" in prefix                       # preflight は shell を通さない
     assert prefix.count(" -v ") == 1 and prefix.endswith("--userns=keep-id zsn2027-sumo:1.20.0")
-    guard = rx.docker_guard(_docker_args())
-    assert "docker load" not in guard and "exit 3" in guard

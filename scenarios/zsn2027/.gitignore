@@ -7,3 +7,6 @@ __pycache__/
 
 # docker save した image（tools/run_experiment.py --docker-tar）
 docker/*.tar
+docker/*.tar.tmp
+docker/*.fingerprint
+docker/build_*.out

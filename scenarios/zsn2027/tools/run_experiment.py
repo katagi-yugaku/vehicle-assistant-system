@@ -16,8 +16,9 @@
   --local: Slurm を使わずに、同じタスクを手元で並列に回して集計まで行う（動作確認用）
   --print-only: 凍結とタスク一覧だけを作り、sbatch のコマンドを表示する（投入しない）
   --docker IMAGE: 各タスクと集計を docker の container（scenarios/zsn2027/docker/Dockerfile。SUMO 1.20.0 + libsumo）で回す。
-     repository と runs を同じ path で mount し、呼び出した user の uid/gid で動かす。投入時の image ID を記録し、
-     各ノードで同じ image か確かめる（違えばそのタスクは失敗）。--docker-tar を付けると、image のないノードで読み込む
+     repository と runs を同じ path で mount し、呼び出した user の uid/gid で動かす。--docker-tar（tools/build_docker_image.sh
+     が作る tar と指紋）が必要。image のない node はタスクの冒頭で tar を読み込み、image の指紋が投入時と一致するかを
+     確かめる（違えばそのタスクは失敗）。login node では docker を使わない
 
 出力: scenarios/zsn2027/runs/<YYYYmmdd-HHMM>_<name>/
   frozen/   凍結したコード（実行に使う）
@@ -132,7 +133,8 @@ def freeze(run_root: Path, ref: str | None) -> dict:
 def preflight(run_root: Path, backend: str, args=None) -> str:
     """投入の前に、実行に使う Python と SUMO で backend（libsumo / traci）を読み込めるかを確かめる。SUMO_HOME を返す。
 
-    --docker のときは、同じ image の container の中で確かめる（SUMO の版も返す）。
+    --docker のときは呼ばない（login node では docker を使えない。libsumo は image の build で、
+    image の一致は各タスクの冒頭で、計算 node の上で確かめる）。
     """
     code_dir = run_root / "frozen" / "scenarios" / "zsn2027" / "code"
     probe = ("import os, sys, subprocess; sys.path.insert(0, sys.argv[1]); import run_zsn2027 as r; from pathlib import Path; "
@@ -140,18 +142,13 @@ def preflight(run_root: Path, backend: str, args=None) -> str:
              f"import {backend}; "
              "v = subprocess.run([os.path.join(h, 'bin', 'sumo'), '--version'], capture_output=True, text=True).stdout; "
              "print(h, '/', (v.splitlines() or ['?'])[0])")
-    if args is not None and args.docker:
-        cmd = shlex.split(docker_prefix(args, run_root, network=False)) + [
-            "python3", "-c", probe, str(code_dir), str(run_root / "frozen")]
-    else:
-        cmd = [_python(), "-c", probe, str(code_dir), str(run_root / "frozen")]
+    cmd = [_python(), "-c", probe, str(code_dir), str(run_root / "frozen")]
     try:
         result = subprocess.run(cmd, capture_output=True, text=True)
     except OSError as exc:
         raise SystemExit(f"事前確認に失敗しました: {cmd[0]} を起動できません（{exc}）")
     if result.returncode != 0:
-        who = f"docker の image {args.docker}" if args is not None and args.docker else f"{_python()} と SUMO"
-        raise SystemExit(f"事前確認に失敗しました: {who} で {backend} を読み込めません。\n"
+        raise SystemExit(f"事前確認に失敗しました: {_python()} と SUMO で {backend} を読み込めません。\n"
                          f"  SUMO_HOME={os.environ.get('SUMO_HOME')}\n  {result.stderr.strip().splitlines()[-1] if result.stderr else ''}\n"
                          "  SUMO_HOME を libsumo のある SUMO にする、ZSN_PYTHON で Python を指定する、"
                          "実験定義の backend を traci にする、のどれかで直してください（--skip-preflight で確認を飛ばせます）")
@@ -200,27 +197,35 @@ def docker_prefix(args, run_root: Path, network: bool, name: str | None = None, 
     return cmd if name or extra_env else cmd.replace("$(id -u):$(id -g)", f"{os.getuid()}:{os.getgid()}")
 
 
-def docker_image_id(image: str) -> str | None:
-    try:
-        return subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", image], check=True,
-                              capture_output=True, text=True).stdout.strip() or None
-    except (OSError, subprocess.CalledProcessError):
-        return None
+FINGERPRINT_IN_IMAGE = "/opt/zsn2027-image.fingerprint"   # docker/Dockerfile が build のときに書く
+
+
+def read_docker_fingerprint(tar: str) -> str:
+    """tools/build_docker_image.sh が tar の横に書いた指紋（image の中身: SUMO・libsumo・Python の package の sha256）。"""
+    side = Path(os.path.abspath(tar) + ".fingerprint")
+    if not Path(tar).exists() or not side.exists():
+        raise SystemExit(f"{tar} と {side.name} がありません。先に image を build する:\n"
+                         "  sbatch -p ubuntu -w chopin scenarios/zsn2027/tools/build_docker_image.sh")
+    text = side.read_text(encoding="utf-8").strip()
+    if not text:
+        raise SystemExit(f"{side} が空です")
+    return text
 
 
 def docker_guard(args) -> str:
-    """sbatch の script の冒頭: ノードに image がなければ --docker-tar から読み込み、投入時と同じ image ID か確かめる。"""
-    img, want = shlex.quote(args.docker), shlex.quote(args.docker_image_id or "")
-    lines = [f'have=$(docker image inspect --format "{{{{.Id}}}}" {img} 2>/dev/null || true)']
-    if args.docker_tar:
-        tar = shlex.quote(os.path.abspath(args.docker_tar))
-        lines += ['if [ -z "$have" ]; then',
-                  f'  flock /tmp/zsn2027_docker_load.lock sh -c \'docker image inspect {img} >/dev/null 2>&1 || docker load -i {tar}\'',
-                  f'  have=$(docker image inspect --format "{{{{.Id}}}}" {img} 2>/dev/null || true)',
-                  'fi']
-    lines += [f'if [ "$have" != {want} ]; then',
-              f'  echo "docker image {args.docker} on $(hostname): ${{have:-なし}}（投入時は {args.docker_image_id}）" >&2',
-              '  exit 3', 'fi']
+    """sbatch の script の冒頭: node に image がなければ --docker-tar から読み込み、投入時と同じ中身の image か
+    （image に入っている指紋が一致するか）を確かめる。docker の image ID は image store によって表し方が違うので使わない。"""
+    img, want = shlex.quote(args.docker), shlex.quote(args.docker_fingerprint)
+    tar = shlex.quote(os.path.abspath(args.docker_tar))
+    fp = f"docker run --rm --network none --entrypoint cat {img} {FINGERPRINT_IN_IMAGE} 2>/dev/null || true"
+    lines = ["export PATH=\"$PATH:/snap/bin\"          # snap 版の docker（paganini）",
+             f"if ! docker image inspect {img} >/dev/null 2>&1; then",
+             f"  flock /tmp/zsn2027_docker_load.lock sh -c 'docker image inspect {img} >/dev/null 2>&1 || docker load -i {tar}'",
+             "fi",
+             f"have=$({fp})",
+             f'if [ "$have" != {want} ]; then',
+             f'  echo "docker image {args.docker} on $(hostname): 指紋 ${{have:-なし}}（投入時は {args.docker_fingerprint}）" >&2',
+             "  exit 3", "fi"]
     return "\n".join(lines) + "\n"
 
 
@@ -320,7 +325,8 @@ def main(argv=None) -> int:
     p.add_argument("--container", help="apptainer の image（.sif）。指定すると各タスクを apptainer exec で回す")
     p.add_argument("--docker", default=os.environ.get("ZSN_DOCKER_IMAGE"),
                    help="docker の image（例: zsn2027-sumo:1.20.0）。各タスクと集計を docker run で回す")
-    p.add_argument("--docker-tar", help="docker save した image の tar（共有の場所）。image のないノードで docker load する")
+    p.add_argument("--docker-tar", help="tools/build_docker_image.sh が作った image の tar（横に .fingerprint）。"
+                   "image のない node で docker load する")
     p.add_argument("--docker-run-arg", action="append", default=[],
                    help="docker run にそのまま足す引数（例: --docker-run-arg=--userns=keep-id）。繰り返し可")
     p.add_argument("--dry-run-mail", action="store_true", help="メールを送らずに本文を表示する")
@@ -331,11 +337,11 @@ def main(argv=None) -> int:
         raise SystemExit("--docker と --container は同時に使えません")
     if args.docker and args.local:
         raise SystemExit("--docker は Slurm への投入（と --print-only）だけで使えます")
-    args.docker_image_id = None
+    args.docker_fingerprint = None
     if args.docker:
-        args.docker_image_id = docker_image_id(args.docker)
-        if args.docker_image_id is None:
-            raise SystemExit(f"docker の image {args.docker} がありません（docker build -t {args.docker} scenarios/zsn2027/docker）")
+        if not args.docker_tar:
+            raise SystemExit("--docker には --docker-tar（tools/build_docker_image.sh が作る tar）が必要です")
+        args.docker_fingerprint = read_docker_fingerprint(args.docker_tar)
 
     spec_path = Path(args.spec).resolve()
     spec = load_spec(spec_path)
@@ -360,13 +366,14 @@ def main(argv=None) -> int:
     print(f"実験ID: {run_id}\nタスク: {len(tasks)}（条件 {len(conditions)} × seed {len(tasks) // max(1, len(conditions))}）")
     print(f"凍結: {frozen['source']} commit={frozen['commit']} dirty={frozen['dirty']}")
     if args.docker:
-        print(f"docker: {args.docker}（image ID {args.docker_image_id}）")
+        print(f"docker: {args.docker}（指紋 {args.docker_fingerprint}、tar {args.docker_tar}）")
     if frozen["dirty"]:
         print("注意: scenarios/zsn2027 に commit していない変更があります（manifest.json に記録しました）")
-    if not args.skip_preflight:
+    if args.docker:
+        print("事前確認: docker は login node で使えないので、計算 node の上で各タスクの冒頭に image の指紋を確かめます")
+    elif not args.skip_preflight:
         sumo_home = preflight(run_root, spec["experiment"].get("backend", "libsumo"), args)
-        who = f"docker {args.docker}" if args.docker else _python()
-        print(f"事前確認: {who} + SUMO（{sumo_home}）で {spec['experiment'].get('backend', 'libsumo')} を読み込めました")
+        print(f"事前確認: {_python()} + SUMO（{sumo_home}）で {spec['experiment'].get('backend', 'libsumo')} を読み込めました")
     if args.local:
         return run_local(run_root, tasks, args.jobs, args.dry_run_mail)
     commands = write_slurm(run_root, tasks, args)
