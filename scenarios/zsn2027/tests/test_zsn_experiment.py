@@ -69,3 +69,42 @@ def test_local_run_end_to_end(tmp_path):
     assert "[mail] 送信をスキップ(--dry-run)" in result.stdout
     rc = json.loads((run_root / "out" / "notls_dtn_R0.5" / "seed_901" / "run_config.json").read_text())
     assert rc["config"]["simulation"]["tls_all_off"] is True and rc["git"]["source"] == "environment (ZSN_GIT_COMMIT)"
+
+
+def _docker_args(**kw):
+    import argparse
+    base = dict(partition="ubuntu", exclude=None, sbatch_extra=[], name="t", max_parallel=32, mem="2G",
+                time="00:30:00", container=None, docker="zsn2027-sumo:1.20.0", docker_tar=None, docker_run_arg=[],
+                docker_image_id="sha256:abc", dry_run_mail=False)
+    base.update(kw)
+    return argparse.Namespace(**base)
+
+
+def test_docker_scripts_mount_repo_and_check_image(tmp_path):
+    run_root = tmp_path / "run"
+    run_root.mkdir()
+    rx.write_slurm(run_root, [{"index": i} for i in (1, 2, 3)], _docker_args(docker_tar="/share/zsn.tar"))
+    task = (run_root / "slurm" / "array_1.sh").read_text()
+    final = (run_root / "slurm" / "finalize.sh").read_text()
+    for script in (task, final):
+        assert '[ "$have" != sha256:abc ]' in script and "exit 3" in script      # 投入時と同じ image か
+        assert "docker load -i /share/zsn.tar" in script and "flock" in script
+        assert f"-v {REPO_DIR}:{REPO_DIR}" in script and f"-v {tmp_path}:{tmp_path}" in script
+        assert "--user $(id -u):$(id -g)" in script and "SUMO_HOME" not in script
+    run_line = task.strip().splitlines()[-1]
+    assert run_line.startswith("docker run --rm --init") and "--network none" in run_line
+    assert "--cpus 1 --memory 2G" in run_line and "--hostname $(hostname)" in run_line
+    assert run_line.endswith(f"zsn2027-sumo:1.20.0 python3 {run_root}/frozen/scenarios/zsn2027/tools/run_task.py "
+                             f"{run_root} $((SLURM_ARRAY_TASK_ID + 0))")
+    final_line = final.strip().splitlines()[-1]
+    assert "--network none" not in final_line and "EVAC_MAIL_CONFIG=/evac-mail/gmail.ini" in final_line
+    assert "finalize_experiment.py" in final_line
+
+
+def test_docker_without_tar_and_extra_args(tmp_path):
+    run_root = REPO_DIR / "scenarios" / "zsn2027" / "runs" / "never_created"
+    prefix = rx.docker_prefix(_docker_args(docker_run_arg=["--userns=keep-id"]), run_root, network=False)
+    assert f"--user {os.getuid()}:{os.getgid()}" in prefix                       # preflight は shell を通さない
+    assert prefix.count(" -v ") == 1 and prefix.endswith("--userns=keep-id zsn2027-sumo:1.20.0")
+    guard = rx.docker_guard(_docker_args())
+    assert "docker load" not in guard and "exit 3" in guard

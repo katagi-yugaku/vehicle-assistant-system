@@ -63,12 +63,13 @@ jip_rev から移植したコードの確認: `$PY scenarios/zsn2027/tools/port_
 
 ## 研究室の server（Docker）
 
-既存の headless image（`docker/Dockerfile.ijdr`。Python 3.11.9、SUMO 1.20.0 ＋ libsumo、numpy）をそのまま使う。
-`scenarios/zsn2027` は image に入れず、container に mount する（image を作り直す必要はない）。
+ZSN2027 専用の image（`docker/Dockerfile`。Python 3.11.9、SUMO 1.20.0 ＋ libsumo、numpy 2.1.3。Mac の開発環境と同じ版）を使う。
+`scenarios/zsn2027` は image に入れず、container に mount する（コードを変えても image を作り直す必要はない）。
+実験（Slurm）の投入は `RUN_ON_SERVER.md`（`tools/run_experiment.py --docker zsn2027-sumo:1.20.0`）。
 
 ```bash
-# 1 回だけ（repository root で）
-docker build -f docker/Dockerfile.ijdr -t ijdrr-ishinomaki:communication .
+# 1 回だけ（repository root で。SUMO の build に 10〜20 分）
+docker build -t zsn2027-sumo:1.20.0 scenarios/zsn2027/docker
 
 # 1 run（引数は run_zsn2027.py と同じ。出力先は scenarios/zsn2027/results/ の下）
 scenarios/zsn2027/tools/docker_run.sh --config scenarios/zsn2027/configs/base.toml --seed 1 \
@@ -78,6 +79,7 @@ scenarios/zsn2027/tools/docker_run.sh --config scenarios/zsn2027/configs/base.to
 - container の中では SUMO_HOME=/opt/sumo-1.20.0 の libsumo を使う（repository の `sumo/` は image にない）。
 - image には git がないので、host の commit と `scenarios/zsn2027` の未 commit 状態を環境変数で渡し、`run_config.json` に記録する。
 - container は呼び出した user の uid/gid で動く（結果 file の所有者がその user になる）。
+- 旧版の手順にあった `docker/Dockerfile.ijdr` の image は使わない（commit されている版には numpy がなく、作業ツリーの版は commit されていない file を必要とする）。
 
 ## 出力（1 run の directory）
 

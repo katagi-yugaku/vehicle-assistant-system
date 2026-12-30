@@ -15,6 +15,9 @@
      集計ジョブは tools/finalize_experiment.py で集計・検証し、結果をメールで送る
   --local: Slurm を使わずに、同じタスクを手元で並列に回して集計まで行う（動作確認用）
   --print-only: 凍結とタスク一覧だけを作り、sbatch のコマンドを表示する（投入しない）
+  --docker IMAGE: 各タスクと集計を docker の container（scenarios/zsn2027/docker/Dockerfile。SUMO 1.20.0 + libsumo）で回す。
+     repository と runs を同じ path で mount し、呼び出した user の uid/gid で動かす。投入時の image ID を記録し、
+     各ノードで同じ image か確かめる（違えばそのタスクは失敗）。--docker-tar を付けると、image のないノードで読み込む
 
 出力: scenarios/zsn2027/runs/<YYYYmmdd-HHMM>_<name>/
   frozen/   凍結したコード（実行に使う）
@@ -126,16 +129,29 @@ def freeze(run_root: Path, ref: str | None) -> dict:
             "dirty": bool(status), "status": (status or "").splitlines()}
 
 
-def preflight(run_root: Path, backend: str) -> str:
-    """投入の前に、実行に使う Python と SUMO で backend（libsumo / traci）を読み込めるかを確かめる。SUMO_HOME を返す。"""
+def preflight(run_root: Path, backend: str, args=None) -> str:
+    """投入の前に、実行に使う Python と SUMO で backend（libsumo / traci）を読み込めるかを確かめる。SUMO_HOME を返す。
+
+    --docker のときは、同じ image の container の中で確かめる（SUMO の版も返す）。
+    """
     code_dir = run_root / "frozen" / "scenarios" / "zsn2027" / "code"
-    probe = ("import os, sys; sys.path.insert(0, sys.argv[1]); import run_zsn2027 as r; from pathlib import Path; "
+    probe = ("import os, sys, subprocess; sys.path.insert(0, sys.argv[1]); import run_zsn2027 as r; from pathlib import Path; "
              "h = r.resolve_sumo_home([], os.environ, Path(sys.argv[2])); sys.path.append(os.path.join(h, 'tools')); "
-             f"import {backend}; print(h)")
-    result = subprocess.run([_python(), "-c", probe, str(code_dir), str(run_root / "frozen")],
-                            capture_output=True, text=True)
+             f"import {backend}; "
+             "v = subprocess.run([os.path.join(h, 'bin', 'sumo'), '--version'], capture_output=True, text=True).stdout; "
+             "print(h, '/', (v.splitlines() or ['?'])[0])")
+    if args is not None and args.docker:
+        cmd = shlex.split(docker_prefix(args, run_root, network=False)) + [
+            "python3", "-c", probe, str(code_dir), str(run_root / "frozen")]
+    else:
+        cmd = [_python(), "-c", probe, str(code_dir), str(run_root / "frozen")]
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True)
+    except OSError as exc:
+        raise SystemExit(f"事前確認に失敗しました: {cmd[0]} を起動できません（{exc}）")
     if result.returncode != 0:
-        raise SystemExit(f"事前確認に失敗しました: {_python()} と SUMO で {backend} を読み込めません。\n"
+        who = f"docker の image {args.docker}" if args is not None and args.docker else f"{_python()} と SUMO"
+        raise SystemExit(f"事前確認に失敗しました: {who} で {backend} を読み込めません。\n"
                          f"  SUMO_HOME={os.environ.get('SUMO_HOME')}\n  {result.stderr.strip().splitlines()[-1] if result.stderr else ''}\n"
                          "  SUMO_HOME を libsumo のある SUMO にする、ZSN_PYTHON で Python を指定する、"
                          "実験定義の backend を traci にする、のどれかで直してください（--skip-preflight で確認を飛ばせます）")
@@ -153,12 +169,85 @@ def _python() -> str:
     return os.environ.get("ZSN_PYTHON", sys.executable if os.environ.get("ZSN_USE_CURRENT_PYTHON") else "python3")
 
 
-def task_command(run_root: Path, index_expr: str, container: str | None) -> str:
+def docker_mounts(run_root: Path) -> list[Path]:
+    """container に同じ path で mount する directory（repository と、repository の外なら runs）。"""
+    mounts = [REPO_DIR]
+    if not run_root.is_relative_to(REPO_DIR):
+        mounts.append(run_root.parent)
+    return mounts
+
+
+def docker_prefix(args, run_root: Path, network: bool, name: str | None = None, extra_env=()) -> str:
+    """docker run の前半（image 名まで）。uid/gid は呼び出した user。path は host と同じにする。"""
+    parts = ["docker", "run", "--rm", "--init", "--user", "$(id -u):$(id -g)", "-e", "HOME=/tmp",
+             "-e", "PYTHONDONTWRITEBYTECODE=1", "-w", shlex.quote(str(REPO_DIR))]
+    if not network:
+        parts += ["--network", "none"]
+    if name:
+        # Slurm の cgroup は container に効かないので、1 タスク分の CPU・メモリを docker で制限する。
+        # hostname は host と同じにする（run.log・status.txt にノード名を残すため）
+        parts += ["--name", name, "--hostname", "$(hostname)"]
+        if network is False:
+            parts += ["--cpus", "1", "--memory", shlex.quote(args.mem)]
+    for m in docker_mounts(run_root):
+        parts += ["-v", shlex.quote(f"{m}:{m}")]
+    for e in extra_env:
+        parts += ["-e", e]
+    parts += [shlex.quote(x) for x in args.docker_run_arg]
+    parts.append(shlex.quote(args.docker))
+    cmd = " ".join(parts)
+    # preflight では shell を通さないので、$(id -u) をここで埋める
+    return cmd if name or extra_env else cmd.replace("$(id -u):$(id -g)", f"{os.getuid()}:{os.getgid()}")
+
+
+def docker_image_id(image: str) -> str | None:
+    try:
+        return subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", image], check=True,
+                              capture_output=True, text=True).stdout.strip() or None
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def docker_guard(args) -> str:
+    """sbatch の script の冒頭: ノードに image がなければ --docker-tar から読み込み、投入時と同じ image ID か確かめる。"""
+    img, want = shlex.quote(args.docker), shlex.quote(args.docker_image_id or "")
+    lines = [f'have=$(docker image inspect --format "{{{{.Id}}}}" {img} 2>/dev/null || true)']
+    if args.docker_tar:
+        tar = shlex.quote(os.path.abspath(args.docker_tar))
+        lines += ['if [ -z "$have" ]; then',
+                  f'  flock /tmp/zsn2027_docker_load.lock sh -c \'docker image inspect {img} >/dev/null 2>&1 || docker load -i {tar}\'',
+                  f'  have=$(docker image inspect --format "{{{{.Id}}}}" {img} 2>/dev/null || true)',
+                  'fi']
+    lines += [f'if [ "$have" != {want} ]; then',
+              f'  echo "docker image {args.docker} on $(hostname): ${{have:-なし}}（投入時は {args.docker_image_id}）" >&2',
+              '  exit 3', 'fi']
+    return "\n".join(lines) + "\n"
+
+
+def task_command(run_root: Path, index_expr: str, container: str | None, args=None) -> str:
     runner = run_root / "frozen" / "scenarios" / "zsn2027" / "tools" / "run_task.py"
+    if args is not None and args.docker:
+        name = 'zsn2027_${SLURM_JOB_ID:-local}_${SLURM_ARRAY_TASK_ID:-0}'
+        return (f"{docker_prefix(args, run_root, network=False, name=name)} python3 {shlex.quote(str(runner))} "
+                f"{shlex.quote(str(run_root))} {index_expr}")
     cmd = f"{shlex.quote(_python())} {shlex.quote(str(runner))} {shlex.quote(str(run_root))} {index_expr}"
     if container:
         cmd = f"apptainer exec --bind {shlex.quote(str(REPO_DIR))} {shlex.quote(container)} {cmd}"
     return cmd
+
+
+def finalize_command(run_root: Path, args) -> str:
+    final_tool = run_root / "frozen" / "scenarios" / "zsn2027" / "tools" / "finalize_experiment.py"
+    tail = f"{shlex.quote(str(final_tool))} {shlex.quote(str(run_root))}" + (" --dry-run-mail" if args.dry_run_mail else "")
+    if not args.docker:
+        return f"{shlex.quote(_python())} {tail}"
+    # メールの設定（~/.config/evac-mail）は読み取り専用で mount する。SMTP に出るので network は有効
+    mail_dir = Path(os.environ.get("EVAC_MAIL_CONFIG", "~/.config/evac-mail/gmail.ini")).expanduser().parent
+    env = ["EVAC_MAIL_CONFIG=/evac-mail/gmail.ini"] + (
+        [shlex.quote(f"EVAC_MAIL_TO={os.environ['EVAC_MAIL_TO']}")] if os.environ.get("EVAC_MAIL_TO") else [])
+    prefix = docker_prefix(args, run_root, network=True, name="zsn2027_finalize_${SLURM_JOB_ID:-local}", extra_env=env)
+    mount = f"-v {shlex.quote(f'{mail_dir}:/evac-mail:ro')} " if mail_dir.is_dir() else ""
+    return prefix.replace("docker run ", f"docker run {mount}", 1) + f" python3 {tail}"
 
 
 def write_slurm(run_root: Path, tasks: list[dict], args) -> list[list[str]]:
@@ -172,19 +261,17 @@ def write_slurm(run_root: Path, tasks: list[dict], args) -> list[list[str]]:
     for k, start in enumerate(range(0, n, MAX_ARRAY)):
         size = min(MAX_ARRAY, n - start)
         script = slurm / f"array_{k + 1}.sh"
-        script.write_text("#!/bin/bash\nset -eu\n"
-                          + "\n".join(f"export {v}={shlex.quote(os.environ[v])}" for v in ("SUMO_HOME", "ZSN_PYTHON")
-                                      if os.environ.get(v)) + "\n"
-                          + task_command(run_root, f"$((SLURM_ARRAY_TASK_ID + {start}))", args.container) + "\n",
+        env_lines = "" if args.docker else "\n".join(
+            f"export {v}={shlex.quote(os.environ[v])}" for v in ("SUMO_HOME", "ZSN_PYTHON") if os.environ.get(v)) + "\n"
+        script.write_text("#!/bin/bash\nset -eu\n" + env_lines + (docker_guard(args) if args.docker else "")
+                          + task_command(run_root, f"$((SLURM_ARRAY_TASK_ID + {start}))", args.container, args) + "\n",
                           encoding="utf-8")
         commands.append(["sbatch", "--parsable", f"--job-name=zsn_{args.name}" + (f"_{k + 1}" if n > MAX_ARRAY else ""),
                          *common, f"--array=1-{size}%{args.max_parallel}", "--cpus-per-task=1", f"--mem={args.mem}",
                          f"--time={args.time}", f"--output={slurm}/task_%A_%a.out", str(script)])
     finalize = slurm / "finalize.sh"
-    final_tool = run_root / "frozen" / "scenarios" / "zsn2027" / "tools" / "finalize_experiment.py"
-    finalize.write_text("#!/bin/bash\nset -eu\n"
-                        + f"{shlex.quote(_python())} {shlex.quote(str(final_tool))} {shlex.quote(str(run_root))}"
-                        + (" --dry-run-mail" if args.dry_run_mail else "") + "\n", encoding="utf-8")
+    finalize.write_text("#!/bin/bash\nset -eu\n" + (docker_guard(args) if args.docker else "")
+                        + finalize_command(run_root, args) + "\n", encoding="utf-8")
     commands.append(["sbatch", "--parsable", f"--job-name=zsn_{args.name}_finalize", *common,
                      "--dependency=afterany:{ARRAY_JOB_IDS}", "--cpus-per-task=1", "--mem=4G", "--time=02:00:00",
                      f"--output={slurm}/finalize_%j.out", str(finalize)])
@@ -231,10 +318,24 @@ def main(argv=None) -> int:
     p.add_argument("--exclude", help="使わないノード（sbatch --exclude）")
     p.add_argument("--sbatch-extra", action="append", default=[], help="sbatch にそのまま足す引数。繰り返し可")
     p.add_argument("--container", help="apptainer の image（.sif）。指定すると各タスクを apptainer exec で回す")
+    p.add_argument("--docker", default=os.environ.get("ZSN_DOCKER_IMAGE"),
+                   help="docker の image（例: zsn2027-sumo:1.20.0）。各タスクと集計を docker run で回す")
+    p.add_argument("--docker-tar", help="docker save した image の tar（共有の場所）。image のないノードで docker load する")
+    p.add_argument("--docker-run-arg", action="append", default=[],
+                   help="docker run にそのまま足す引数（例: --docker-run-arg=--userns=keep-id）。繰り返し可")
     p.add_argument("--dry-run-mail", action="store_true", help="メールを送らずに本文を表示する")
     p.add_argument("--runs-root", default=str(ZSN_DIR / "runs"))
     p.add_argument("--skip-preflight", action="store_true", help="libsumo / traci を読み込めるかの事前確認を飛ばす")
     args = p.parse_args(argv)
+    if args.docker and args.container:
+        raise SystemExit("--docker と --container は同時に使えません")
+    if args.docker and args.local:
+        raise SystemExit("--docker は Slurm への投入（と --print-only）だけで使えます")
+    args.docker_image_id = None
+    if args.docker:
+        args.docker_image_id = docker_image_id(args.docker)
+        if args.docker_image_id is None:
+            raise SystemExit(f"docker の image {args.docker} がありません（docker build -t {args.docker} scenarios/zsn2027/docker）")
 
     spec_path = Path(args.spec).resolve()
     spec = load_spec(spec_path)
@@ -258,11 +359,14 @@ def main(argv=None) -> int:
     (run_root / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"実験ID: {run_id}\nタスク: {len(tasks)}（条件 {len(conditions)} × seed {len(tasks) // max(1, len(conditions))}）")
     print(f"凍結: {frozen['source']} commit={frozen['commit']} dirty={frozen['dirty']}")
+    if args.docker:
+        print(f"docker: {args.docker}（image ID {args.docker_image_id}）")
     if frozen["dirty"]:
         print("注意: scenarios/zsn2027 に commit していない変更があります（manifest.json に記録しました）")
     if not args.skip_preflight:
-        sumo_home = preflight(run_root, spec["experiment"].get("backend", "libsumo"))
-        print(f"事前確認: {_python()} + SUMO（{sumo_home}）で {spec['experiment'].get('backend', 'libsumo')} を読み込めました")
+        sumo_home = preflight(run_root, spec["experiment"].get("backend", "libsumo"), args)
+        who = f"docker {args.docker}" if args.docker else _python()
+        print(f"事前確認: {who} + SUMO（{sumo_home}）で {spec['experiment'].get('backend', 'libsumo')} を読み込めました")
     if args.local:
         return run_local(run_root, tasks, args.jobs, args.dry_run_mail)
     commands = write_slurm(run_root, tasks, args)

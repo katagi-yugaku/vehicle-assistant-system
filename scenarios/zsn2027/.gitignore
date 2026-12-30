@@ -4,3 +4,6 @@ runs/
 archive/
 __pycache__/
 *.pyc
+
+# docker save した image（tools/run_experiment.py --docker-tar）
+docker/*.tar

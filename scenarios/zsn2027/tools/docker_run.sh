@@ -1,14 +1,15 @@
 #!/bin/sh
-# Run one ZSN2027 simulation in the existing headless image (docker/Dockerfile.ijdr) without rebuilding it.
+# Run one ZSN2027 simulation in the ZSN2027 image (scenarios/zsn2027/docker/Dockerfile).
+# Experiments on Slurm use tools/run_experiment.py --docker instead (see RUN_ON_SERVER.md).
 #
-#   # 1 回だけ（repository root で）: image を作る（docker/ の手順と同じ）
-#   docker build -f docker/Dockerfile.ijdr -t ijdrr-ishinomaki:communication .
+#   # 1 回だけ（repository root で）: image を作る
+#   docker build -t zsn2027-sumo:1.20.0 scenarios/zsn2027/docker
 #
 #   # 1 run（引数は run_zsn2027.py にそのまま渡す。出力先は scenarios/zsn2027/results/ の下にする）
 #   scenarios/zsn2027/tools/docker_run.sh --config scenarios/zsn2027/configs/base.toml --seed 1 \
 #       --output-dir scenarios/zsn2027/results/docker_check/seed_1
 #
-# - The image already has Python 3.11.9, SUMO 1.20.0 with libsumo (SUMO_HOME=/opt/sumo-1.20.0) and numpy.
+# - The image has Python 3.11.9, SUMO 1.20.0 with libsumo (SUMO_HOME=/opt/sumo-1.20.0) and numpy 2.1.3.
 #   scenarios/zsn2027 is not copied into the image; it is bind-mounted at /workspace/scenarios/zsn2027.
 # - The image has no git: the host commit and the status of scenarios/zsn2027 are passed as
 #   ZSN_GIT_COMMIT / ZSN_GIT_STATUS and recorded in run_config.json.
@@ -16,7 +17,7 @@
 # - IMAGE can be overridden: IMAGE=my-image:tag scenarios/zsn2027/tools/docker_run.sh ...
 set -eu
 
-IMAGE="${IMAGE:-ijdrr-ishinomaki:communication}"
+IMAGE="${IMAGE:-zsn2027-sumo:1.20.0}"
 REPO_ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$REPO_ROOT"
 

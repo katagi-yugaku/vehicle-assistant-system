@@ -4,36 +4,48 @@ ZSN2027 に必要なものは、すべて `scenarios/zsn2027/` にある（地�
 ほかの directory（`evacsim/`、`scenarios/dicomo2026/` など）は読み込まない。
 実行するコードは、投入時に `scenarios/zsn2027/runs/<実験ID>/frozen/` に凍結する。投入後にファイルを変えても、実行中のジョブには影響しない。
 
-必要なもの: Python 3.9 以上（3.11 推奨。3.10 以下は `tomli` が必要）、numpy、SUMO 1.20（libsumo があれば速い）。
+**Docker で回す（推奨）。** 計算機の SUMO（1.23 の開発版、libsumo なし）は使わない。
+開発・テスト・再調整に使った版（Python 3.11.9、SUMO 1.20.0 + libsumo、numpy 2.1.3）を image にそろえる
+（`scenarios/zsn2027/docker/Dockerfile`）。コードは image に入れず、repository を同じ path で mount する。
+login node の Python（3.9 以上。3.10 以下は `tomli` が必要）は投入するだけで、計算には使わない。
 
 ## 1. 取り込み
 
 著者が Mac で `scenarios/zsn2027/` を commit・push したあと、計算機で:
 ```bash
 cd ~/vehicle-assistant-system
-git pull                                    # または git fetch + 必要なブランチを checkout
-ls scenarios/zsn2027/experiments            # main.toml・smoke.toml があること
+git pull --no-edit                          # エディタを開かずにマージする
+ls scenarios/zsn2027/docker/Dockerfile      # あること
 ```
-`results/`・`runs/` は `.gitignore` で git に入らない（計算機で作られる）。
+`results/`・`runs/`・`docker/*.tar` は `.gitignore` で git に入らない（計算機で作られる）。
 
-## 2. 環境の確認（初回）
+## 2. Docker の確認と image の build（初回だけ）
 
 ```bash
-python3 --version
-python3 -c "import numpy; print('numpy ok')"
-sumo --version | head -1                    # 1.20 系
-echo "$SUMO_HOME"                           # 空でも、sumo が PATH にあればその場所から探す
-python3 -c "import os,sys; sys.path.append(os.path.join(os.environ.get('SUMO_HOME',''),'tools')); import libsumo; print('libsumo ok')"
+docker version --format '{{.Client.Version}} / {{.Server.Version}}'
+docker info 2>/dev/null | grep -i -E 'rootless|podman|Docker Root Dir'
+srun -p ubuntu -N1 -n1 docker version --format '{{.Server.Version}}'   # 計算 node でも docker を使えるか
 ```
-- libsumo が読み込めない場合: 実験定義（`experiments/*.toml`）の `backend = "libsumo"` を `"traci"` にする（約 18 倍遅い。2,100 run で 56 並列 2〜2.5 時間）。
-- 別の Python を使う場合: `export ZSN_PYTHON=/path/to/python`。
-- 投入のときにも同じ確認を自動で行い、読み込めなければ投入しない（`--skip-preflight` で飛ばせる）。
+- 計算 node で docker を使えない（permission denied など）場合は、ここで止めて相談する。
+
+```bash
+docker build -t zsn2027-sumo:1.20.0 scenarios/zsn2027/docker        # 10〜20 分。最後に libsumo 1.20.0 と numpy 2.1.3 が表示される
+docker run --rm zsn2027-sumo:1.20.0 sumo --version | head -1          # Eclipse SUMO sumo Version 1.20.0
+```
+
+**image を全 node に配る。** docker の image は node ごとに置かれる。共有の home に tar を置き、
+`--docker-tar` を付けて投入すると、image のない node はタスクの最初に読み込む（同じ node では 1 回だけ）:
+```bash
+docker save -o scenarios/zsn2027/docker/zsn2027-sumo-1.20.0.tar zsn2027-sumo:1.20.0
+```
+各タスクは、投入時の image ID と同じ image かを確かめ、違えば失敗する（別の版で回った run が混ざらない）。
 
 ## 3. メールの設定（初回。JIP 改訂版と同じ）
 
 ```bash
 ls -l ~/.config/evac-mail/gmail.ini         # 権限 600。[smtp] に user / app_password / to
 ```
+集計ジョブは、この directory を container に読み取り専用で mount して送る。
 宛先を一時的に変えるだけなら `export EVAC_MAIL_TO=<宛先>`。アドレスとパスワードはリポジトリに入れない。
 設定ファイルがなければメールは送らず、集計ジョブの log（`runs/<実験ID>/slurm/finalize_*.out`）に本文を出す。
 
@@ -41,20 +53,30 @@ ls -l ~/.config/evac-mail/gmail.ini         # 権限 600。[smtp] に user / app
 
 ```bash
 cd ~/vehicle-assistant-system
-python3 scenarios/zsn2027/tools/run_experiment.py scenarios/zsn2027/experiments/smoke.toml --print-only   # 投入しないで確認
-python3 scenarios/zsn2027/tools/run_experiment.py scenarios/zsn2027/experiments/smoke.toml               # 投入
+D="--docker zsn2027-sumo:1.20.0 --docker-tar scenarios/zsn2027/docker/zsn2027-sumo-1.20.0.tar"
+python3 scenarios/zsn2027/tools/run_experiment.py scenarios/zsn2027/experiments/smoke.toml $D --print-only   # 投入しないで確認
+python3 scenarios/zsn2027/tools/run_experiment.py scenarios/zsn2027/experiments/smoke.toml $D               # 投入
 ```
+- `--print-only` でも、login node で container を 1 回起動して libsumo と SUMO の版を確かめる（`事前確認: docker ... 1.20.0`）。
 - 信号あり・なし × 通信方式 3 × R = 0.5 × seed 901〜902（本実験の seed とは別）。
 - 終わるとメール `[zsn2027] <実験ID>_smoke SUCCESS` が届き、本文に条件ごとの指標と検証の結果（FAIL 0）が入る。
 - 進み具合: `python3 scenarios/zsn2027/tools/experiment_status.py scenarios/zsn2027/runs/<実験ID>`、`squeue -u $USER`。
-- 取り消し: 投入時に表示される番号を `scancel`。
+- 取り消し: 投入時に表示される番号を `scancel`。container は `docker ps --filter name=zsn2027_` で確認できる。
+- 結果のファイルが自分の所有にならない（rootless docker・podman）場合は、`--docker-run-arg=--userns=keep-id` を足す。
+
+### Docker を使わない場合
+
+login node と計算 node の Python で SUMO 1.20.0 の libsumo を読み込めるなら、`--docker` を付けずに投入できる
+（`SUMO_HOME`・`ZSN_PYTHON` は投入時の値が sbatch の script に入る）。投入時に同じ確認をし、読み込めなければ投入しない。
+libsumo がなければ実験定義の `backend` を `"traci"` にする（約 18 倍遅い）。**SUMO の版は 1.20.0 にそろえる。**
 
 ## 5. 本実験（2,100 run）
 
 **再調整（D12）の値が承認され、`configs/base.toml` に入ってから投入する。**
 ```bash
-python3 scenarios/zsn2027/tools/run_experiment.py scenarios/zsn2027/experiments/main.toml --print-only
-python3 scenarios/zsn2027/tools/run_experiment.py scenarios/zsn2027/experiments/main.toml --max-parallel 56
+D="--docker zsn2027-sumo:1.20.0 --docker-tar scenarios/zsn2027/docker/zsn2027-sumo-1.20.0.tar"
+python3 scenarios/zsn2027/tools/run_experiment.py scenarios/zsn2027/experiments/main.toml $D --print-only
+python3 scenarios/zsn2027/tools/run_experiment.py scenarios/zsn2027/experiments/main.toml $D --max-parallel 56
 ```
 - 42 条件（信号あり・なし × 通信方式 3 × 運転者の構成 7）× seed 1〜50。
 - 計算機の MaxArraySize（1001）に合わせ、1,000 タスクごとの配列 3 本と、全部が終わったあとの集計ジョブ 1 本が入る。
@@ -71,6 +93,9 @@ python3 scenarios/zsn2027/tools/run_experiment.py scenarios/zsn2027/experiments/
 | `--exclude` | 使わないノード | なし |
 | `--seeds` / `--conditions` | seed・条件を絞る（例: `--seeds 1-2 --conditions tls_dtn_R0.5`） | 全部 |
 | `--ref` | 凍結する git の commit（例: `origin/main`）。なければ作業ツリーから copy | なし |
+| `--docker` | docker の image。各タスクと集計を `docker run` で回す（環境変数 `ZSN_DOCKER_IMAGE` でも可） | なし |
+| `--docker-tar` | `docker save` した tar。image のない node で読み込む | なし |
+| `--docker-run-arg` | `docker run` に足す引数（例: `--docker-run-arg=--userns=keep-id`） | なし |
 | `--container` | apptainer の image（.sif）。各タスクを `apptainer exec` で回す | なし |
 | `--name` | 実験の名前（同じ分に同じ名前だと止まる） | 実験定義の name |
 
