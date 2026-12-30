@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ZSN2027 地図 v2（2026-12-28 承認）: 逆走用の車線（lane 2）の接続。
+  1. 足した lane 2 と、経路上で途切れていた lane 2 を、経路に沿って次の道路の lane 2 につなぐ。
+  2. lane 2 から自分の反対方向の道路へ U ターンする接続を消す
+     （simulation の U ターンは反対方向の道路に車両を作り直す方法で、この接続は使っていない）。
+  3. lane 2 が次の道路の lane 2 につながるようになった箇所では、lane 1 への合流の接続を lane 2 への接続に置き換える。
+  ほかの接続（lane 0・1、経路が通らない道路）は変えない。
+-->
+<connections xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://sumo.dlr.de/xsd/connections_file.xsd">
+    <!-- 1. 経路に沿った lane 2 の接続 -->
+    <connection from="E100" to="E110" fromLane="2" toLane="2"/>
+    <connection from="E116" to="E122" fromLane="2" toLane="2"/>
+    <connection from="E121" to="E122" fromLane="2" toLane="2"/>
+    <connection from="E121" to="-E116" fromLane="2" toLane="2"/>
+    <connection from="E122" to="E123" fromLane="2" toLane="2"/>
+    <connection from="E123" to="E124" fromLane="2" toLane="2"/>
+    <connection from="E124" to="E125" fromLane="2" toLane="2"/>
+    <connection from="-E116" to="-E115" fromLane="2" toLane="2"/>
+    <connection from="-E115" to="-E114" fromLane="2" toLane="2"/>
+    <connection from="-E114" to="-E113" fromLane="2" toLane="2"/>
+    <connection from="-E113" to="-E112" fromLane="2" toLane="2"/>
+    <connection from="-E112" to="-E111" fromLane="2" toLane="2"/>
+    <connection from="-E111" to="-E110" fromLane="2" toLane="2"/>
+    <connection from="-E110" to="E101" fromLane="2" toLane="2"/>
+    <connection from="E127" to="-E144" fromLane="2" toLane="2"/>
+
+    <!-- 1b. 元の地図では、経路上の 2 か所の曲がり角が lane 2 からしか曲がれなかった（lane 2 が実質的に曲がるための車線）。
+         lane 2 を逆走用の車種だけにした（案 A）ので、通常の車両が同じ方向へ曲がれるよう、車道（lane 1）からの接続を足す。
+         曲がる方向・道路のつながりは変わらない。信号は元の lane 2 の接続と同じ（tests/test_zsn_network.py で確認） -->
+    <connection from="E103" to="E108" fromLane="1" toLane="1"/>
+    <connection from="E121" to="E122" fromLane="1" toLane="1"/>
+    <!-- 経路の 8 本以外でも、元の地図で lane 2 を通らないと曲がれなかった 4 か所（2026-12-30）。
+         通信ありの条件で経路の候補を探すときに使われる（直さないと「経路がない」になり、候補が欠ける）。
+         同じ道路の反対方向へ戻る U ターン用の接続（dir="T"）は、通常の車両には通れないままにする -->
+    <connection from="-E101" to="E110" fromLane="1" toLane="1"/>
+    <connection from="-E104" to="-E103" fromLane="1" toLane="1"/>
+    <connection from="E116" to="-E121" fromLane="1" toLane="1"/>
+    <connection from="E144" to="-E127" fromLane="1" toLane="1"/>
+
+    <!-- 2. lane 2 からの U ターン（自分の反対方向の道路へ）を消す -->
+    <delete from="E111" to="-E111" fromLane="2" toLane="1"/>
+    <delete from="E112" to="-E112" fromLane="2" toLane="1"/>
+    <delete from="E114" to="-E114" fromLane="2" toLane="1"/>
+    <delete from="E120" to="-E120" fromLane="2" toLane="1"/>
+    <delete from="E128" to="-E128" fromLane="2" toLane="2"/>
+
+    <!-- 3. lane 1 への合流を lane 2 への接続に置き換える（E121 → E122） -->
+    <delete from="E121" to="E122" fromLane="2" toLane="1"/>
+</connections>

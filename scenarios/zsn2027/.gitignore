@@ -1,0 +1,6 @@
+# ZSN2027: 生成物は git に入れない（commit は著者が行う）
+results/
+runs/
+archive/
+__pycache__/
+*.pyc

@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ZSN2027 地図 v2（2026-12-28 承認）: 避難経路の上で逆走用の車線（lane 2）がない道路に lane 2 を足す。
+  道路の形（交差点の位置・形状・つながり）と速度は変えない。
+  lane 0 = 歩道、lane 1 = 車道、lane 2 = 逆走用（ほかの 3 車線の道路と同じ並び）。
+  1. rou.xml の 8 経路が通る 2 車線の道路（E122〜E124、-E110〜-E116）に lane 2 を足す。
+  2. すべての lane 2 の通行許可を、逆走用の車種（vClass custom1）だけにする（2026-12-28 承認、案 A）。
+     通常の車両（passenger）は lane 2 に入れない。逆走を決めた車両は、逆走用の車種に切り替えてから lane 2 へ移る。
+     （lane 2 を経路に沿ってつなぐと、通常の車両が lane 2 を普通の車線として走り、道路が実質 2 車線になったため）
+-->
+<edges xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://sumo.dlr.de/xsd/edgediff_file.xsd">
+    <edge id="E122" numLanes="3">
+        <lane index="0" allow="pedestrian" width="2.00"/>
+        <lane index="1" disallow="pedestrian tram rail_urban rail rail_electric rail_fast ship container cable_car subway aircraft wheelchair scooter drone"/>
+        <lane index="2" allow="custom1"/>
+    </edge>
+    <edge id="E123" numLanes="3">
+        <lane index="0" allow="pedestrian" width="2.00"/>
+        <lane index="1" disallow="pedestrian tram rail_urban rail rail_electric rail_fast ship container cable_car subway aircraft wheelchair scooter drone"/>
+        <lane index="2" allow="custom1"/>
+    </edge>
+    <edge id="E124" numLanes="3">
+        <lane index="0" allow="pedestrian" width="2.00"/>
+        <lane index="1" disallow="pedestrian tram rail_urban rail rail_electric rail_fast ship container cable_car subway aircraft wheelchair scooter drone"/>
+        <lane index="2" allow="custom1"/>
+    </edge>
+    <edge id="-E110" numLanes="3">
+        <lane index="0" allow="pedestrian" width="2.00"/>
+        <lane index="1" disallow="pedestrian tram rail_urban rail rail_electric rail_fast ship container cable_car subway aircraft wheelchair scooter drone"/>
+        <lane index="2" allow="custom1"/>
+    </edge>
+    <edge id="-E111" numLanes="3">
+        <lane index="0" allow="pedestrian" width="2.00"/>
+        <lane index="1" disallow="pedestrian tram rail_urban rail rail_electric rail_fast ship container cable_car subway aircraft wheelchair scooter drone"/>
+        <lane index="2" allow="custom1"/>
+    </edge>
+    <edge id="-E112" numLanes="3">
+        <lane index="0" allow="pedestrian" width="2.00"/>
+        <lane index="1" disallow="pedestrian tram rail_urban rail rail_electric rail_fast ship container cable_car subway aircraft wheelchair scooter drone"/>
+        <lane index="2" allow="custom1"/>
+    </edge>
+    <edge id="-E113" numLanes="3">
+        <lane index="0" allow="pedestrian" width="2.00"/>
+        <lane index="1" disallow="pedestrian"/>
+        <lane index="2" allow="custom1"/>
+    </edge>
+    <edge id="-E114" numLanes="3">
+        <lane index="0" allow="pedestrian" width="2.00"/>
+        <lane index="1" disallow="pedestrian tram rail_urban rail rail_electric rail_fast ship container cable_car subway aircraft wheelchair scooter drone"/>
+        <lane index="2" allow="custom1"/>
+    </edge>
+    <edge id="-E115" numLanes="3">
+        <lane index="0" allow="pedestrian" width="2.00"/>
+        <lane index="1" disallow="pedestrian"/>
+        <lane index="2" allow="custom1"/>
+    </edge>
+    <edge id="-E116" numLanes="3">
+        <lane index="0" allow="pedestrian" width="2.00"/>
+        <lane index="1" disallow="pedestrian"/>
+        <lane index="2" allow="custom1"/>
+    </edge>
+
+    <!-- 2. もとから lane 2 がある道路（47 本）: lane 2 の通行許可を、逆走用の車種（vClass custom1）だけにする -->
+    <edge id="-E103"><lane index="2" allow="custom1"/></edge>
+    <edge id="-E104"><lane index="2" allow="custom1"/></edge>
+    <edge id="-E105"><lane index="2" allow="custom1"/></edge>
+    <edge id="-E106"><lane index="2" allow="custom1"/></edge>
+    <edge id="-E107"><lane index="2" allow="custom1"/></edge>
+    <edge id="-E108"><lane index="2" allow="custom1"/></edge>
+    <edge id="-E109"><lane index="2" allow="custom1"/></edge>
+    <edge id="-E126"><lane index="2" allow="custom1"/></edge>
+    <edge id="-E127"><lane index="2" allow="custom1"/></edge>
+    <edge id="-E128"><lane index="2" allow="custom1"/></edge>
+    <edge id="-E129"><lane index="2" allow="custom1"/></edge>
+    <edge id="-E130"><lane index="2" allow="custom1"/></edge>
+    <edge id="-E140"><lane index="2" allow="custom1"/></edge>
+    <edge id="-E141"><lane index="2" allow="custom1"/></edge>
+    <edge id="-E142"><lane index="2" allow="custom1"/></edge>
+    <edge id="-E143"><lane index="2" allow="custom1"/></edge>
+    <edge id="-E144"><lane index="2" allow="custom1"/></edge>
+    <edge id="E100"><lane index="2" allow="custom1"/></edge>
+    <edge id="E101"><lane index="2" allow="custom1"/></edge>
+    <edge id="E102"><lane index="2" allow="custom1"/></edge>
+    <edge id="E103"><lane index="2" allow="custom1"/></edge>
+    <edge id="E104"><lane index="2" allow="custom1"/></edge>
+    <edge id="E105"><lane index="2" allow="custom1"/></edge>
+    <edge id="E106"><lane index="2" allow="custom1"/></edge>
+    <edge id="E107"><lane index="2" allow="custom1"/></edge>
+    <edge id="E108"><lane index="2" allow="custom1"/></edge>
+    <edge id="E109"><lane index="2" allow="custom1"/></edge>
+    <edge id="E110"><lane index="2" allow="custom1"/></edge>
+    <edge id="E111"><lane index="2" allow="custom1"/></edge>
+    <edge id="E112"><lane index="2" allow="custom1"/></edge>
+    <edge id="E113"><lane index="2" allow="custom1"/></edge>
+    <edge id="E114"><lane index="2" allow="custom1"/></edge>
+    <edge id="E115"><lane index="2" allow="custom1"/></edge>
+    <edge id="E116"><lane index="2" allow="custom1"/></edge>
+    <edge id="E120"><lane index="2" allow="custom1"/></edge>
+    <edge id="E121"><lane index="2" allow="custom1"/></edge>
+    <edge id="E125"><lane index="2" allow="custom1"/></edge>
+    <edge id="E126"><lane index="2" allow="custom1"/></edge>
+    <edge id="E127"><lane index="2" allow="custom1"/></edge>
+    <edge id="E128"><lane index="2" allow="custom1"/></edge>
+    <edge id="E129"><lane index="2" allow="custom1"/></edge>
+    <edge id="E130"><lane index="2" allow="custom1"/></edge>
+    <edge id="E140"><lane index="2" allow="custom1"/></edge>
+    <edge id="E141"><lane index="2" allow="custom1"/></edge>
+    <edge id="E142"><lane index="2" allow="custom1"/></edge>
+    <edge id="E143"><lane index="2" allow="custom1"/></edge>
+    <edge id="E144"><lane index="2" allow="custom1"/></edge>
+</edges>

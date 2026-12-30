@@ -1,0 +1,29 @@
+# ZSN2027 本実験（2026-12-30 決定）: 42 条件 × 50 seed = 2,100 run
+#   信号 2（あり = JIP 方式 / なし）× 通信方式 3（none / v2v_only / v2v_dtn）× 運転者の構成 7
+#   運転者の構成: 積極的な運転者の割合 R = 0.1 / 0.5 / 0.9（U の平均は config のまま）、R = 1.0 で U の平均 200 / 400 / 600 / 800
+# 条件は [factors] の各表の組み合わせ（上から順に名前をつなぐ）。値は run_zsn2027.py の --set にそのまま渡す。
+# 再調整（D12）の値は configs/base.toml に入れる（ここには書かない）。
+
+[experiment]
+name = "main"
+config = "configs/base.toml"
+seeds = "1-50"
+backend = "libsumo"          # 計算機で libsumo が使えなければ "traci"（約 18 倍遅い）
+
+[factors.signals]
+tls = []
+notls = ["simulation.tls_all_off=true"]
+
+[factors.mode]
+none = ['condition.communication_mode="none"']
+v2v = ['condition.communication_mode="v2v_only"']
+dtn = ['condition.communication_mode="v2v_dtn"']
+
+[factors.population]
+"R0.1" = ["condition.active_rate=0.1"]
+"R0.5" = ["condition.active_rate=0.5"]
+"R0.9" = ["condition.active_rate=0.9"]
+"R1.0_U200" = ["condition.active_rate=1.0", "attributes.active.U.mean=200.0", "attributes.cautious.U.mean=200.0"]
+"R1.0_U400" = ["condition.active_rate=1.0", "attributes.active.U.mean=400.0", "attributes.cautious.U.mean=400.0"]
+"R1.0_U600" = ["condition.active_rate=1.0", "attributes.active.U.mean=600.0", "attributes.cautious.U.mean=600.0"]
+"R1.0_U800" = ["condition.active_rate=1.0", "attributes.active.U.mean=800.0", "attributes.cautious.U.mean=800.0"]

@@ -1,0 +1,126 @@
+ M .DS_Store
+ M .dockerignore
+ M .gitignore
+ M README.md
+ M docker/Dockerfile.ijdr
+ M ijdrr_evacuations/README.md
+ M ijdrr_evacuations/behavior/__init__.py
+ M ijdrr_evacuations/behavior/decisions.py
+ M ijdrr_evacuations/behavior/manager.py
+ M ijdrr_evacuations/behavior/policies.py
+ M ijdrr_evacuations/communication/__init__.py
+ M ijdrr_evacuations/communication/manager.py
+ M ijdrr_evacuations/communication/message.py
+ M ijdrr_evacuations/communication/registry.py
+ M ijdrr_evacuations/environment/__init__.py
+ M ijdrr_evacuations/environment/state.py
+ M ijdrr_evacuations/events/types.py
+ M ijdrr_evacuations/routing/manager.py
+ M ijdrr_evacuations/routing/route_cache.py
+ M ijdrr_evacuations/simulation/__init__.py
+ M ijdrr_evacuations/simulation/sumo_adapter.py
+ M scenarios/IJDRR/1-1-2/map_one/results/scenario1/output.json
+ M scenarios/IJDRR/1-1-2/simulation/runner_simulator.py
+ M scenarios/JIP/1-1-2/data/ishinomaki_one_four_one.net.xml
+?? .claude/
+?? AGENTS.md
+?? CLAUDE.md
+?? CODEX_INSTRUCTION_TEMPLATE.md
+?? PROMPT_abandonment_follower_view.md
+?? PROMPT_vehicle_abandonment.md
+?? SKILL.md
+?? docker/README.ishinomaki-communication.md
+?? docker/smoke_ishinomaki_communication.sh
+?? docker/smoke_ishinomaki_v2v_coverage.sh
+?? evacsim/data/maps/gui_map_setup.xml
+?? evacsim/patches/
+?? evacsim/sim/communication_config.py
+?? evacsim/sim/ishinomaki_p3_runner.py
+?? generate_result_graph/
+?? ijdrr_evacuations/agents/shelter_sources.py
+?? ijdrr_evacuations/behavior/README.md
+?? ijdrr_evacuations/behavior/abandonment.py
+?? ijdrr_evacuations/behavior/blocked_route.py
+?? ijdrr_evacuations/behavior/conformity.py
+?? ijdrr_evacuations/behavior/demo/
+?? ijdrr_evacuations/behavior/execution.py
+?? ijdrr_evacuations/behavior/information.py
+?? ijdrr_evacuations/behavior/random_decisions.py
+?? ijdrr_evacuations/communication/README.md
+?? ijdrr_evacuations/communication/information.py
+?? ijdrr_evacuations/communication/propagation.py
+?? ijdrr_evacuations/communication/v2v/
+?? ijdrr_evacuations/communication/vehicular_dtn/
+?? ijdrr_evacuations/data/ishinomaki/README.md
+?? ijdrr_evacuations/data/ishinomaki/background_tiles/
+?? ijdrr_evacuations/data/ishinomaki/cal_simulation_map_area.py
+?? ijdrr_evacuations/data/ishinomaki/hiyorigaoka.dst.xml
+?? ijdrr_evacuations/data/ishinomaki/ishinomaki.net.xml
+?? ijdrr_evacuations/data/ishinomaki/ishinomaki_p0_passenger.net.xml
+?? ijdrr_evacuations/data/ishinomaki/ishinomaki_p1_no_service.net.xml
+?? ijdrr_evacuations/data/ishinomaki/ishinomaki_p2_clean.net.xml
+?? ijdrr_evacuations/data/ishinomaki/ishinomaki_p2_medium.net.xml
+?? ijdrr_evacuations/data/ishinomaki/ishinomaki_p2_no_minor.net.xml
+?? ijdrr_evacuations/data/ishinomaki/ishinomaki_p3_10.rou.xml
+?? ijdrr_evacuations/data/ishinomaki/ishinomaki_p3_10.trips.xml
+?? ijdrr_evacuations/data/ishinomaki/ishinomaki_p3_1000.rou.xml
+?? ijdrr_evacuations/data/ishinomaki/ishinomaki_p3_1000.trips.xml
+?? "ijdrr_evacuations/data/ishinomaki/ishinomaki_p3_core.net copy.xml"
+?? ijdrr_evacuations/data/ishinomaki/ishinomaki_p3_core_opposite.net.netccfg
+?? ijdrr_evacuations/data/ishinomaki/ishinomaki_p3_core_opposite.net.xml
+?? ijdrr_evacuations/data/ishinomaki/ishinomaki_p3_core_pedestrian.net.netccfg
+?? ijdrr_evacuations/data/ishinomaki/ishinomaki_p3_core_pedestrian.net.xml
+?? ijdrr_evacuations/data/ishinomaki/ishinomaki_p3_core_pedestrian_opposite.net.netccfg
+?? ijdrr_evacuations/data/ishinomaki/ishinomaki_p3_core_pedestrian_opposite.net.xml
+?? ijdrr_evacuations/data/ishinomaki/ishinomaki_p3_pedestrian_demo.rou.xml
+?? ijdrr_evacuations/data/ishinomaki/ishinomaki_p4_major_only.net.xml
+?? ijdrr_evacuations/data/ishinomaki/ishinomaki_simulation_vehicle_with_representative_edges_20260823.json
+?? ijdrr_evacuations/data/ishinomaki/ishinomaki_v2v_visualization.sumocfg
+?? ijdrr_evacuations/data/ishinomaki/refuge/
+?? ijdrr_evacuations/data/ishinomaki/refuge_east/
+?? ijdrr_evacuations/data/ishinomaki/test_vehicle_generation/
+?? ijdrr_evacuations/data/ishinomaki/test_vehicle_generation_rate010/
+?? ijdrr_evacuations/environment/README.md
+?? ijdrr_evacuations/environment/blocked_edges.py
+?? ijdrr_evacuations/environment/information_config.py
+?? ijdrr_evacuations/environment/information_provider.py
+?? ijdrr_evacuations/metrics/demo_log.py
+?? ijdrr_evacuations/results/
+?? ijdrr_evacuations/routing/blocked_routes.py
+?? ijdrr_evacuations/routing/turnarounds.py
+?? ijdrr_evacuations/simulation/abandonment_follower_view.py
+?? ijdrr_evacuations/simulation/abandonment_followers.py
+?? ijdrr_evacuations/simulation/blocked_edge_gui.py
+?? ijdrr_evacuations/simulation/demo_view.py
+?? ijdrr_evacuations/simulation/information_behavior.py
+?? ijdrr_evacuations/simulation/network_facts.py
+?? ijdrr_evacuations/simulation/sumo_routing.py
+?? ijdrr_evacuations/simulation/traci_adapter.py
+?? ijdrr_evacuations/simulation/vehicle_markers.py
+?? ijdrr_evacuations/tools/
+?? scenarios/IJDRR/README.md
+?? scenarios/IJDRR/configs/preliminary/README.md
+?? scenarios/IJDRR/ishinomaki/
+?? scenarios/IJDRR/results/
+?? "scenarios/JIP/Claude outputs/"
+?? tests/ijdrr_evacuations/test_abandonment.py
+?? tests/ijdrr_evacuations/test_abandonment_followers.py
+?? tests/ijdrr_evacuations/test_blocked_edges.py
+?? tests/ijdrr_evacuations/test_blocked_route_rerouting.py
+?? tests/ijdrr_evacuations/test_demo_behavior.py
+?? tests/ijdrr_evacuations/test_information_behavior.py
+?? tests/ijdrr_evacuations/test_information_configuration.py
+?? tests/ijdrr_evacuations/test_information_model.py
+?? tests/ijdrr_evacuations/test_information_propagation.py
+?? tests/ijdrr_evacuations/test_mesh_density.py
+?? tests/ijdrr_evacuations/test_onsite_turnarounds.py
+?? tests/ijdrr_evacuations/test_pedestrian_network.py
+?? tests/ijdrr_evacuations/test_random_behavior.py
+?? tests/ijdrr_evacuations/test_shelter_sources.py
+?? tests/ijdrr_evacuations/test_v2v_coverage.py
+?? tests/ijdrr_evacuations/test_v2v_dtn_packages.py
+?? tests/ijdrr_evacuations/test_vehicle_markers.py
+?? tests/test_background_tiles.py
+?? tests/test_ishinomaki_gui_launcher.py
+?? tests/test_ishinomaki_p3_runner.py
+?? vehicle-assistant-system.txt

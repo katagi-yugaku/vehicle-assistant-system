@@ -1,0 +1,20 @@
+# 計算機での動作確認（12 run、数分）: 信号 2 × 通信方式 3 × R = 0.5 × seed 2 本。
+# 本実験とは別の seed（901〜902）を使う。結果は研究には使わない。
+
+[experiment]
+name = "smoke"
+config = "configs/base.toml"
+seeds = "901-902"
+backend = "libsumo"
+
+[factors.signals]
+tls = []
+notls = ["simulation.tls_all_off=true"]
+
+[factors.mode]
+none = ['condition.communication_mode="none"']
+v2v = ['condition.communication_mode="v2v_only"']
+dtn = ['condition.communication_mode="v2v_dtn"']
+
+[factors.population]
+"R0.5" = ["condition.active_rate=0.5"]
