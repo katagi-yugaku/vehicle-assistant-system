@@ -1,0 +1,39 @@
+# ZSN2027 感度分析（2027-01-01 決定。本実験の結果を見る前に値を固定した）: 32 条件 × 50 seed = 1,600 run
+#   基準: 信号あり（JIP 方式）、R = 0.5、再調整（D12）後の値（configs/base.toml）。基準そのものは本実験の tls_<mode>_R0.5 と同じなので回さない
+#   1 つの値だけを基準から動かす（one-at-a-time）。seed は本実験と同じ 1〜50（共通の乱数で、本実験の基準と対にして比べる）
+#   通信の値（range・interval）は通信方式なしでは結果が変わらないので、none の 4 条件は exclude で除く
+#
+#   | 値                         | 基準              | 感度                                  |
+#   |----------------------------|-------------------|---------------------------------------|
+#   | t1・t2                     | 733・828（平均）  | 587・662（中央値）、310・350（DICOMO2026）|
+#   | θ_va（積極的 / その他）    | 5300 / 5800（+300）| +200（5200 / 5700）、+400（5400 / 5900）|
+#   | 乗り捨てた車両が塞ぐ時間   | 60 s              | 0 s（DICOMO2026 と同じ）、120 s       |
+#   | 通信距離                   | 200 m             | 100 m、300 m（V2V・DTN だけ）         |
+#   | 通信間隔                   | 10 s              | 5 s、20 s（V2V・DTN だけ）            |
+#   | 出発間隔の平均（Poisson）  | 5 s               | 4 s、6 s                              |
+
+[experiment]
+name = "sensitivity"
+config = "configs/base.toml"
+seeds = "1-50"
+backend = "libsumo"
+exclude = ["none_range100", "none_range300", "none_interval5", "none_interval20"]
+
+[factors.mode]
+none = ['condition.communication_mode="none"', "condition.active_rate=0.5"]
+v2v = ['condition.communication_mode="v2v_only"', "condition.active_rate=0.5"]
+dtn = ['condition.communication_mode="v2v_dtn"', "condition.active_rate=0.5"]
+
+[factors.variant]
+t_median = ["motivation.base.t1=587.0", "motivation.base.t2=662.0"]
+t_dicomo = ["motivation.base.t1=310.0", "motivation.base.t2=350.0"]
+va_p200 = ["attributes.active.theta_va.mean=5200.0", "attributes.cautious.theta_va.mean=5700.0"]
+va_p400 = ["attributes.active.theta_va.mean=5400.0", "attributes.cautious.theta_va.mean=5900.0"]
+block0 = ["behavior.abandoned_block_duration=0.0"]
+block120 = ["behavior.abandoned_block_duration=120.0"]
+range100 = ["communication.range=100.0"]
+range300 = ["communication.range=300.0"]
+interval5 = ["communication.interval=5.0"]
+interval20 = ["communication.interval=20.0"]
+depint4 = ["demand.vehicle_interval=4.0"]
+depint6 = ["demand.vehicle_interval=6.0"]

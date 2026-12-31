@@ -122,8 +122,8 @@ b_min = 0.0
 b_max = 5000.0
 k1 = 0.011
 k2 = 0.032
-t1 = 310.0
-t2 = 350.0
+t1 = 733.0                       # D12 再調整（2027-01-01 承認）: DICOMO2026 の 310 を、信号あり・行動なしの run の
+t2 = 828.0                       #   渋滞→到着の平均の比（1,017.2 / 430 = 2.366）で伸ばした。旧値 310・350。phase4/CALIBRATION_PROPOSAL_v3.md
 table_max_time = 900             # B(t) の表の長さ [s]（以降は 899 s の値）
 
 [motivation.info]                # 式5
@@ -142,7 +142,7 @@ full = 30.0
 # 運転者属性 N(mean, sd²)。判断事項 D1 の値（B22）。A1: U・D も N(mean, sd²)（Phase 2）。
 [attributes.active]
 theta_rc = { mean = 4500.0, sd = 350.0 }
-theta_va = { mean = 5000.0, sd = 400.0 }
+theta_va = { mean = 5300.0, sd = 400.0 }   # D12 再調整（2027-01-01 承認）: 旧値 5000 に +300
 theta_ww = { mean = 5500.0, sd = 400.0 }
 w_tsu    = { mean = 650.0,  sd = 150.0 }
 w_jam    = { mean = 600.0,  sd = 130.0 }
@@ -152,7 +152,7 @@ D        = { mean = 300.0,  sd = 120.0 }
 
 [attributes.cautious]
 theta_rc = { mean = 5200.0, sd = 840.0 }
-theta_va = { mean = 5500.0, sd = 400.0 }
+theta_va = { mean = 5800.0, sd = 400.0 }   # D12 再調整（2027-01-01 承認）: 旧値 5500 に +300
 theta_ww = { mean = 6000.0, sd = 450.0 }
 w_tsu    = { mean = 350.0,  sd = 100.0 }
 w_jam    = { mean = 300.0,  sd = 90.0 }

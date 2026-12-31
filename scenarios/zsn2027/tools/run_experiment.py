@@ -83,7 +83,12 @@ def expand_conditions(spec: dict) -> list[tuple[str, list[str]]]:
         out.append((name, sets))
     if len({n for n, _ in out}) != len(out):
         raise SystemExit("condition names are not unique")
-    return out
+    # [experiment] exclude: 組み合わせから除く条件名（例: 通信方式なしで通信の値を変える条件）。知らない名前は誤り
+    exclude = set(spec["experiment"].get("exclude", []))
+    unknown = exclude - {n for n, _ in out}
+    if unknown:
+        raise SystemExit(f"exclude: unknown conditions {sorted(unknown)}")
+    return [c for c in out if c[0] not in exclude]
 
 
 def make_tasks(spec: dict, seeds=None, only_conditions=None) -> list[dict]:

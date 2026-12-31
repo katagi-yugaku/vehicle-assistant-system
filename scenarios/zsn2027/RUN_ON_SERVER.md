@@ -28,7 +28,10 @@ ls scenarios/zsn2027/tools/build_docker_image.sh   # あること
 | login node（hendel） | daemon に接続できない | 使わない（投入だけ） |
 | chopin（24 CPU） | `/usr/bin/docker` 26.0.2。NFS の home を mount して自分の uid で書ける | ○ |
 | paganini（32 CPU） | `/snap/bin/docker` 29.10.0（snap 版。PATH にないので script が足す）。同上 | ○ |
-| elgar（32 CPU） | socket に permission denied | × → `--exclude elgar` |
+| elgar（32 CPU） | `/usr/bin/docker`。起動時に `docker.socket` が `Failed to resolve group docker` で失敗していた（12-16 から）。2026-12-31 に socket を作り直して使えるようにした（image の指紋も一致）。**elgar を再起動すると再発しうる**（管理者に連絡済みかを確認） | ○（再起動後は要確認） |
+| bach・wagner（CentOS 7。wagner 14 CPU） | elgar と同じ原因（起動時に `docker.socket` が失敗）。2027-01-01 に socket を作り直して使えるようにした（image の指紋・SUMO 1.20.0・NFS への書き込みを確認）。**再起動すると再発しうる** | ○（再起動後は要確認） |
+
+docker の確認（各 node で）: `ls -ln /var/run/docker.sock` が `0 1001` なら使える。`0 0` なら起動時の失敗が残っているので、その node で `sudo systemctl restart docker.socket`（管理者の了解をとって）。
 
 login node では docker を使えないので、build は sbatch で chopin に投げる（10〜20 分）:
 ```bash
@@ -60,7 +63,7 @@ python3 -m pip install --user tomli
 
 ```bash
 cd ~/vehicle-assistant-system
-D="--docker zsn2027-sumo:1.20.0 --docker-tar scenarios/zsn2027/docker/zsn2027-sumo-1.20.0.tar --exclude elgar"
+D="--docker zsn2027-sumo:1.20.0 --docker-tar scenarios/zsn2027/docker/zsn2027-sumo-1.20.0.tar --partition basic"
 python3 scenarios/zsn2027/tools/run_experiment.py scenarios/zsn2027/experiments/smoke.toml $D --print-only   # 投入しないで確認
 python3 scenarios/zsn2027/tools/run_experiment.py scenarios/zsn2027/experiments/smoke.toml $D               # 投入
 ```
@@ -79,16 +82,30 @@ libsumo がなければ実験定義の `backend` を `"traci"` にする（約 1
 
 ## 5. 本実験（2,100 run）
 
-**再調整（D12）の値が承認され、`configs/base.toml` に入ってから投入する。**
+再調整（D12）の値は 2027-01-01 に承認され、`configs/base.toml` に入っている（t1・t2 = 733・828、θ_va = 5300・5800）。
+投入の前に `git pull --no-edit` で取り込み、`grep -n -E "^t1|^t2|theta_va" scenarios/zsn2027/configs/base.toml` で値を確かめる。
 ```bash
-D="--docker zsn2027-sumo:1.20.0 --docker-tar scenarios/zsn2027/docker/zsn2027-sumo-1.20.0.tar --exclude elgar"
+D="--docker zsn2027-sumo:1.20.0 --docker-tar scenarios/zsn2027/docker/zsn2027-sumo-1.20.0.tar --partition basic"
 python3 scenarios/zsn2027/tools/run_experiment.py scenarios/zsn2027/experiments/main.toml $D --print-only
-python3 scenarios/zsn2027/tools/run_experiment.py scenarios/zsn2027/experiments/main.toml $D --max-parallel 56
+python3 scenarios/zsn2027/tools/run_experiment.py scenarios/zsn2027/experiments/main.toml $D --max-parallel 200
 ```
 - 42 条件（信号あり・なし × 通信方式 3 × 運転者の構成 7）× seed 1〜50。
 - 計算機の MaxArraySize（1001）に合わせ、1,000 タスクごとの配列 3 本と、全部が終わったあとの集計ジョブ 1 本が入る。
-- 目安: libsumo で 1 run 約 10〜15 s → chopin・paganini の 56 並列で 10〜15 分。
+- partition basic = bach・chopin・elgar・paganini・wagner の 5 台。`--max-parallel 200` は上限で、実際の同時実行数は空いている CPU の数で決まる。
+- 目安: 動作確認で 1 run 平均 24 s（docker の起動を含む）→ 100 並列なら約 10 分。
+- 再起動のあとなどで docker が使えない node は、`D` に `--exclude <node>`（例: `--exclude elgar,bach`）を足す。使えない node に当たったタスクは exit 3 で失敗する。
 - 結果は約 1 GB（1 run 約 0.5 MB）。`df -h ~` で空きを確認。
+
+## 5b. 感度分析（1,600 run）
+
+```bash
+D="--docker zsn2027-sumo:1.20.0 --docker-tar scenarios/zsn2027/docker/zsn2027-sumo-1.20.0.tar --partition basic"
+python3 scenarios/zsn2027/tools/run_experiment.py scenarios/zsn2027/experiments/sensitivity.toml $D --print-only
+python3 scenarios/zsn2027/tools/run_experiment.py scenarios/zsn2027/experiments/sensitivity.toml $D --max-parallel 200
+```
+- 32 条件 × seed 1〜50。基準（信号あり、R = 0.5、再調整後の値）から 1 つの値だけを動かす。値の一覧は `experiments/sensitivity.toml` の冒頭。
+- 基準そのものは本実験の `tls_<通信方式>_R0.5` なので、本実験と対にして比べる（同じ seed）。
+- 配列 2 本（1,000・600）と集計 1 本。本実験と同時に投入してよい（実験 ID は名前で分かれる）。
 
 主な option:
 

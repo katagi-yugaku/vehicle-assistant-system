@@ -139,3 +139,23 @@ def test_git_calls_do_not_use_dash_c():
         text = path.read_text(encoding="utf-8")
         assert not re.search(r'"git",\s*"-C"|git -C ', text), path
     assert rx.git("rev-parse", "HEAD")                                          # cwd で取れる
+
+
+def test_sensitivity_experiment_has_32_conditions():
+    """感度分析（2027-01-01 決定）: 通信方式 3 × 12 の値 − none で通信の値を変える 4 = 32 条件 × 50 seed。"""
+    spec = rx.load_spec(ZSN_DIR / "experiments" / "sensitivity.toml")
+    conditions = dict(rx.expand_conditions(spec))
+    assert len(conditions) == 32 and len(rx.make_tasks(spec)) == 1600
+    assert not any(n.startswith("none_range") or n.startswith("none_interval") for n in conditions)
+    assert "dtn_range100" in conditions and "none_block0" in conditions
+    assert conditions["v2v_va_p400"] == ['condition.communication_mode="v2v_only"', "condition.active_rate=0.5",
+                                         "attributes.active.theta_va.mean=5400.0",
+                                         "attributes.cautious.theta_va.mean=5900.0"]
+    assert all("simulation.tls_all_off=true" not in sets for sets in conditions.values())   # 基準は信号あり
+
+
+def test_exclude_unknown_condition_is_error():
+    spec = rx.load_spec(ZSN_DIR / "experiments" / "sensitivity.toml")
+    spec["experiment"]["exclude"] = ["none_range999"]
+    with __import__("pytest").raises(SystemExit, match="exclude"):
+        rx.expand_conditions(spec)
