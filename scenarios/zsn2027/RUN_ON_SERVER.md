@@ -82,8 +82,8 @@ libsumo がなければ実験定義の `backend` を `"traci"` にする（約 1
 
 ## 5. 本実験（2,100 run）
 
-再調整（D12）の値は 2027-01-01 に承認され、`configs/base.toml` に入っている（t1・t2 = 733・828、θ_va = 5300・5800）。
-投入の前に `git pull --no-edit` で取り込み、`grep -n -E "^t1|^t2|theta_va" scenarios/zsn2027/configs/base.toml` で値を確かめる。
+再調整 v4（D12、2027-01-01）の値が `configs/base.toml` に入っている（t1・t2 = 733・828、B(t) の表 3,500 s、θ_va = 5450・5950）。
+投入の前に `git pull --no-edit` で取り込み、`grep -n -E "^t1|^t2|^table_max|theta_va|known_full" scenarios/zsn2027/configs/base.toml` で値を確かめる。
 ```bash
 D="--docker zsn2027-sumo:1.20.0 --docker-tar scenarios/zsn2027/docker/zsn2027-sumo-1.20.0.tar --partition basic"
 python3 scenarios/zsn2027/tools/run_experiment.py scenarios/zsn2027/experiments/main.toml $D --print-only
@@ -96,7 +96,16 @@ python3 scenarios/zsn2027/tools/run_experiment.py scenarios/zsn2027/experiments/
 - 再起動のあとなどで docker が使えない node は、`D` に `--exclude <node>`（例: `--exclude elgar,bach`）を足す。使えない node に当たったタスクは exit 3 で失敗する。
 - 結果は約 1 GB（1 run 約 0.5 MB）。`df -h ~` で空きを確認。
 
-## 5b. 感度分析（1,600 run）
+## 5a. 感度分析 v2（7,050 run。2027-01-01 からはこちらを使う）
+
+```bash
+D="--docker zsn2027-sumo:1.20.0 --docker-tar scenarios/zsn2027/docker/zsn2027-sumo-1.20.0.tar --partition basic"
+python3 scenarios/zsn2027/tools/run_experiment.py scenarios/zsn2027/experiments/sensitivity_v2.toml $D --print-only
+python3 scenarios/zsn2027/tools/run_experiment.py scenarios/zsn2027/experiments/sensitivity_v2.toml $D --max-parallel 200
+```
+- 141 条件 × seed 1〜50。配列 8 本と集計 1 本。結果は約 3.5 GB。
+
+## 5b. 感度分析（1,600 run。旧版）
 
 ```bash
 D="--docker zsn2027-sumo:1.20.0 --docker-tar scenarios/zsn2027/docker/zsn2027-sumo-1.20.0.tar --partition basic"

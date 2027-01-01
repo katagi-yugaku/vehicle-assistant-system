@@ -1,0 +1,84 @@
+# ZSN2027 感度分析 v2（2027-01-01）: モデルの parameter を 1 つずつ動かす
+#   基準: 信号あり、R = 0.5、configs/base.toml（再調整 v4: 表 3,500 s、θ_va +450 = 5450 / 5950。満杯と知っている避難地は候補にしない）。seed は本実験と同じ 1〜50（対にして比べる）
+#   基準そのものは本実験の tls_<mode>_R0.5 と同じなので回さない
+#   41 種 × 通信方式 3 ＋ 通信・候補の 10 種 × 2（V2V・DTN） − none の θ_rc 2 = 141 条件 × 50 seed = 7,050 run
+#   θ の値は絶対値。θ_va は基準をはさむ +300・+500 に固定した
+#   θ_rc は通信なしでは結果に影響しない（代替経路の候補がなく rc が必ず棄却される）ので none を除く
+
+[experiment]
+name = "sensitivity_v2"
+config = "configs/base.toml"
+seeds = "1-50"
+backend = "libsumo"
+exclude = [
+  "none_rc_m300", "none_rc_p300",
+  "none_range100", "none_range300", "none_interval5", "none_interval20",
+  "none_ttl150", "none_ttl600", "none_equip25", "none_equip50", "none_equip75",
+  "none_allowfull",
+]
+
+[factors.mode]
+none = ['condition.communication_mode="none"', "condition.active_rate=0.5"]
+v2v = ['condition.communication_mode="v2v_only"', "condition.active_rate=0.5"]
+dtn = ['condition.communication_mode="v2v_dtn"', "condition.active_rate=0.5"]
+
+[factors.variant]
+# --- A. 基礎の動機 B(t) ---
+t_median = ["motivation.base.t1=587.0", "motivation.base.t2=662.0"]
+t_dicomo = ["motivation.base.t1=310.0", "motivation.base.t2=350.0"]
+k_half = ["motivation.base.k1=0.0055", "motivation.base.k2=0.016"]
+k_double = ["motivation.base.k1=0.022", "motivation.base.k2=0.064"]
+bmax4500 = ["motivation.base.b_max=4500.0"]
+bmax5500 = ["motivation.base.b_max=5500.0"]
+# --- B. 閾値 θ（積極的 / その他） ---
+rc_m300 = ["attributes.active.theta_rc.mean=4200.0", "attributes.cautious.theta_rc.mean=4900.0"]
+rc_p300 = ["attributes.active.theta_rc.mean=4800.0", "attributes.cautious.theta_rc.mean=5500.0"]
+va_p300 = ["attributes.active.theta_va.mean=5300.0", "attributes.cautious.theta_va.mean=5800.0"]
+va_p500 = ["attributes.active.theta_va.mean=5500.0", "attributes.cautious.theta_va.mean=6000.0"]
+ww_p300 = ["attributes.active.theta_ww.mean=5800.0", "attributes.cautious.theta_ww.mean=6300.0"]
+ww_p600 = ["attributes.active.theta_ww.mean=6100.0", "attributes.cautious.theta_ww.mean=6600.0"]
+thsd_half = ["attributes.active.theta_rc.sd=175.0", "attributes.active.theta_va.sd=200.0", "attributes.active.theta_ww.sd=200.0", "attributes.cautious.theta_rc.sd=420.0", "attributes.cautious.theta_va.sd=200.0", "attributes.cautious.theta_ww.sd=225.0"]
+thsd_x15 = ["attributes.active.theta_rc.sd=525.0", "attributes.active.theta_va.sd=600.0", "attributes.active.theta_ww.sd=600.0", "attributes.cautious.theta_rc.sd=1260.0", "attributes.cautious.theta_va.sd=600.0", "attributes.cautious.theta_ww.sd=675.0"]
+# --- C. 正常性バイアス（情報の重み w と、効き始めの速さ） ---
+w_half = ["attributes.active.w_tsu.mean=325.0", "attributes.active.w_jam.mean=300.0", "attributes.active.w_full.mean=325.0", "attributes.cautious.w_tsu.mean=175.0", "attributes.cautious.w_jam.mean=150.0", "attributes.cautious.w_full.mean=175.0"]
+w_x15 = ["attributes.active.w_tsu.mean=975.0", "attributes.active.w_jam.mean=900.0", "attributes.active.w_full.mean=975.0", "attributes.cautious.w_tsu.mean=525.0", "attributes.cautious.w_jam.mean=450.0", "attributes.cautious.w_full.mean=525.0"]
+delta_half = ["motivation.info.delta.tsu=10.0", "motivation.info.delta.jam=30.0", "motivation.info.delta.full=15.0"]
+delta_double = ["motivation.info.delta.tsu=40.0", "motivation.info.delta.jam=120.0", "motivation.info.delta.full=60.0"]
+# --- D. 同調性バイアス ---
+U400 = ["attributes.active.U.mean=400.0", "attributes.cautious.U.mean=400.0"]
+U1000 = ["attributes.active.U.mean=1000.0", "attributes.cautious.U.mean=1000.0"]
+D0 = ["attributes.active.D.mean=0.0", "attributes.active.D.sd=0.0", "attributes.cautious.D.mean=0.0", "attributes.cautious.D.sd=0.0"]
+D600 = ["attributes.active.D.mean=600.0", "attributes.cautious.D.mean=600.0"]
+ncap3 = ["behavior_model.majority_count_cap=3"]
+ncap10 = ["behavior_model.majority_count_cap=10"]
+vis25 = ["driver.visibility_distance=25.0"]
+vis100 = ["driver.visibility_distance=100.0"]
+# --- E. 避難の環境 ---
+block0 = ["behavior.abandoned_block_duration=0.0"]
+block120 = ["behavior.abandoned_block_duration=120.0"]
+depint4 = ["demand.vehicle_interval=4.0"]
+depint6 = ["demand.vehicle_interval=6.0"]
+capA50 = ["shelters.ShelterA_1.capacity=50", "shelters.ShelterB_1.capacity=350"]
+capA150 = ["shelters.ShelterA_1.capacity=150", "shelters.ShelterB_1.capacity=250"]
+# 50 m は使えない: 判定の範囲が入口より内側になり、強制 U ターンが起きず、A に容量を超えて入る（確認 run で 176 / 100 台）
+uturn150 = ["behavior.full_shelter_check_distance=150.0"]
+walk100 = ["pedestrian_type.speed=1.0"]
+walk160 = ["pedestrian_type.speed=1.6"]
+tsu_m300 = ["tsunami.sign_start_time=300.0", "tsunami.sign_end_time=500.0"]
+tsu_p300 = ["tsunami.sign_start_time=900.0", "tsunami.sign_end_time=1100.0"]
+# --- F. 判定の設定 ---
+jamv1 = ["simulation.congestion_threshold_speed=1.0"]
+jamv3 = ["simulation.congestion_threshold_speed=3.0"]
+step5 = ["simulation.decision_interval=5.0"]
+step20 = ["simulation.decision_interval=20.0"]
+# --- G. 通信（V2V・DTN だけ） ---
+range100 = ["communication.range=100.0"]
+range300 = ["communication.range=300.0"]
+interval5 = ["communication.interval=5.0"]
+interval20 = ["communication.interval=20.0"]
+ttl150 = ["route_evaluation.route_info_ttl_s=150.0"]
+ttl600 = ["route_evaluation.route_info_ttl_s=600.0"]
+equip25 = ["condition.v2v_capable_rate=0.25"]
+equip50 = ["condition.v2v_capable_rate=0.5"]
+equip75 = ["condition.v2v_capable_rate=0.75"]
+allowfull = ["route_evaluation.exclude_known_full_shelters=false"]   # 満杯と知っていても候補に残す（それまでの動作）

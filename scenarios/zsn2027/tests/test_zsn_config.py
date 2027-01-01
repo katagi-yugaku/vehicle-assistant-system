@@ -26,11 +26,12 @@ def test_d1_attribute_values(base_config_path):
 
 
 def test_d12_calibrated_values(base_config_path):
-    """D12 再調整（2027-01-01 承認。phase4/CALIBRATION_PROPOSAL_v3.md）: t1・t2 = 733・828、θ_va は D1 の値に +300。"""
+    """D12 再調整 v4（2027-01-01。phase4/CALIBRATION_PROPOSAL_v4.md）: t1・t2 = 733・828、θ_va は D1 の値に +450、B(t) の表は終了時刻まで。"""
     cfg = load_config(base_config_path)
     assert (cfg["motivation"]["base"]["t1"], cfg["motivation"]["base"]["t2"]) == (733.0, 828.0)
-    assert cfg["attributes"]["active"]["theta_va"] == {"mean": 5300.0, "sd": 400.0}
-    assert cfg["attributes"]["cautious"]["theta_va"] == {"mean": 5800.0, "sd": 400.0}
+    assert cfg["attributes"]["active"]["theta_va"] == {"mean": 5450.0, "sd": 400.0}
+    assert cfg["attributes"]["cautious"]["theta_va"] == {"mean": 5950.0, "sd": 400.0}
+    assert cfg["motivation"]["base"]["table_max_time"] >= cfg["simulation"]["end_time"]
     # θ_rc・θ_ww は D1 の値のまま（再調整の対象外）
     assert cfg["attributes"]["active"]["theta_rc"]["mean"] == 4500.0
     assert cfg["attributes"]["cautious"]["theta_ww"]["mean"] == 6000.0

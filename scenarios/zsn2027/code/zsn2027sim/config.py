@@ -91,6 +91,7 @@ SCHEMA: dict[str, Any] = {
         "uturn_allowed_edges": list,
         "route_change_prohibited_edges": list,
         "jam_gain_threshold_s": NUM,
+        "exclude_known_full_shelters": bool,
     },
     "tsunami": {"sign_edge": str, "sign_start_time": NUM, "sign_end_time": NUM},
     "driver": {"visibility_distance": NUM},

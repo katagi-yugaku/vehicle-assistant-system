@@ -325,19 +325,31 @@ def _has_route_table(vehInfo: VehicleInfo) -> bool:
 
 
 def _uturn_candidate_filter(_logical_id, candidate) -> bool:
-    """U ターンの候補は DICOMO2026 と同じく避難地手前の道路（config）でだけ作る。"""
+    """
+    U ターンの候補は DICOMO2026 と同じく避難地手前の道路（config）でだけ作る。
+    exclude_known_full_shelters = true なら、運転者が満杯と知っている別の避難地は候補にしない（2027-01-01 決定）。
+    """
+    if (CFG["route_evaluation"]["exclude_known_full_shelters"] and _CURRENT_EVALUATION_VEHINFO is not None
+            and candidate.shelter_id != _CURRENT_EVALUATION_TARGET
+            and _CURRENT_EVALUATION_VEHINFO.has_shelter_full_info(
+                shelterID=candidate.shelter_id, threshold=CFG["communication"]["shelter_full_threshold"])):
+        return False
     if candidate.maneuver_type != "uturn":
         return True
     return _CURRENT_EVALUATION_EDGE in CFG["route_evaluation"]["uturn_allowed_edges"]
 
 
 _CURRENT_EVALUATION_EDGE = ""
+_CURRENT_EVALUATION_VEHINFO = None
+_CURRENT_EVALUATION_TARGET = None
 
 
 def evaluate_route(vehID: str, current_edgeID: str, vehInfo, agent, shelter):
     """jip_rev の evaluate_route_maneuver_decision で、現在経路と候補を秒で評価する（閾値 θ は使わない）。"""
-    global _CURRENT_EVALUATION_EDGE
+    global _CURRENT_EVALUATION_EDGE, _CURRENT_EVALUATION_VEHINFO, _CURRENT_EVALUATION_TARGET
     _CURRENT_EVALUATION_EDGE = current_edgeID
+    _CURRENT_EVALUATION_VEHINFO = vehInfo
+    _CURRENT_EVALUATION_TARGET = vehInfo.get_target_shelter()
     return evaluate_route_maneuver_decision(
         current_edgeID=current_edgeID,
         vehInfo=vehInfo,

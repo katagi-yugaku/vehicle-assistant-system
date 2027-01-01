@@ -154,6 +154,14 @@ def test_sensitivity_experiment_has_32_conditions():
     assert all("simulation.tls_all_off=true" not in sets for sets in conditions.values())   # 基準は信号あり
 
 
+def test_sensitivity_v2_experiment_has_141_conditions():
+    """感度分析 v2（2027-01-01）: 41 種 × 3 ＋ 通信・候補の 10 種 × 2 − none の θ_rc 2 = 141 条件 × 50 seed。"""
+    spec = rx.load_spec(ZSN_DIR / "experiments" / "sensitivity_v2.toml")
+    conditions = dict(rx.expand_conditions(spec))
+    assert len(conditions) == 141 and len(rx.make_tasks(spec)) == 7050
+    assert "dtn_allowfull" in conditions and "none_allowfull" not in conditions
+
+
 def test_exclude_unknown_condition_is_error():
     spec = rx.load_spec(ZSN_DIR / "experiments" / "sensitivity.toml")
     spec["experiment"]["exclude"] = ["none_range999"]

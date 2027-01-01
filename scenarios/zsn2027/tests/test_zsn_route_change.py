@@ -336,3 +336,27 @@ def test_forced_uturn_check_distance(monkeypatch, base_config_path):
     for distance, expected in [(99.0, True), (100.0, True), (150.0, False)]:
         monkeypatch.setattr(runner, "get_vehicle_position_cached", lambda v, step_cache=None, d=distance: (d, 0.0))
         assert runner.within_shelter_check_distance("v", shelter, None) is expected
+
+
+def test_known_full_shelter_is_not_a_candidate(monkeypatch):
+    """2027-01-01 決定: 運転者が満杯と知っている別の避難地は候補にしない。知らなければ候補に残る。"""
+    from types import SimpleNamespace
+
+    import zsn2027sim.runner as runner
+
+    def info(rate):
+        return SimpleNamespace(has_shelter_full_info=lambda shelterID, threshold: shelterID == "A" and rate >= threshold)
+
+    def allowed(rate, *, target="B", enabled=True):
+        monkeypatch.setattr(runner, "CFG", {"route_evaluation": {"exclude_known_full_shelters": enabled,
+                                                                 "uturn_allowed_edges": ["E129"]},
+                                            "communication": {"shelter_full_threshold": 1.0}})
+        monkeypatch.setattr(runner, "_CURRENT_EVALUATION_EDGE", "E129")
+        monkeypatch.setattr(runner, "_CURRENT_EVALUATION_TARGET", target)
+        monkeypatch.setattr(runner, "_CURRENT_EVALUATION_VEHINFO", info(rate))
+        return runner._uturn_candidate_filter("v", SimpleNamespace(shelter_id="A", maneuver_type="uturn"))
+
+    assert not allowed(1.0)
+    assert allowed(0.99)                  # 満杯ではない
+    assert allowed(1.0, enabled=False)    # それまでの動作
+    assert allowed(1.0, target="A")       # 今の目的地への別経路は対象外

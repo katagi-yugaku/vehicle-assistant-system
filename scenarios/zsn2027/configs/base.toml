@@ -108,6 +108,7 @@ allow_same_destination_uturn = false       # D17 の補足: 同じ避難地へ�
 uturn_allowed_edges = ["E106", "E105", "E104", "E130", "E129", "E128"]   # U ターンを候補にする道路（DICOMO2026 と同じ）
 route_change_prohibited_edges = ["E2", "E3"]   # D19
 jam_gain_threshold_s = 0.0       # D4: 混雑情報を「取得した」とみなす短縮時間 [s]
+exclude_known_full_shelters = true   # 2027-01-01 決定: 運転者が満杯と知っている避難地は候補にしない（false = それまでの動作）
 
 [tsunami]
 sign_edge = "E100"
@@ -124,7 +125,7 @@ k1 = 0.011
 k2 = 0.032
 t1 = 733.0                       # D12 再調整（2027-01-01 承認）: DICOMO2026 の 310 を、信号あり・行動なしの run の
 t2 = 828.0                       #   渋滞→到着の平均の比（1,017.2 / 430 = 2.366）で伸ばした。旧値 310・350。phase4/CALIBRATION_PROPOSAL_v3.md
-table_max_time = 900             # B(t) の表の長さ [s]（以降は 899 s の値）
+table_max_time = 3500            # B(t) の表の長さ [s]（2027-01-01: 900 → 3500。t1・t2 = 733・828 では 899 s で 4,420 に頭打ちだった。phase4/CALIBRATION_PROPOSAL_v4.md）
 
 [motivation.info]                # 式5
 table_max_time = 900
@@ -142,7 +143,7 @@ full = 30.0
 # 運転者属性 N(mean, sd²)。判断事項 D1 の値（B22）。A1: U・D も N(mean, sd²)（Phase 2）。
 [attributes.active]
 theta_rc = { mean = 4500.0, sd = 350.0 }
-theta_va = { mean = 5300.0, sd = 400.0 }   # D12 再調整（2027-01-01 承認）: 旧値 5000 に +300
+theta_va = { mean = 5450.0, sd = 400.0 }   # D12 再調整 v4（2027-01-01）: 旧値 5000 に +450（表 3,500 s。phase4/CALIBRATION_PROPOSAL_v4.md）
 theta_ww = { mean = 5500.0, sd = 400.0 }
 w_tsu    = { mean = 650.0,  sd = 150.0 }
 w_jam    = { mean = 600.0,  sd = 130.0 }
@@ -152,7 +153,7 @@ D        = { mean = 300.0,  sd = 120.0 }
 
 [attributes.cautious]
 theta_rc = { mean = 5200.0, sd = 840.0 }
-theta_va = { mean = 5800.0, sd = 400.0 }   # D12 再調整（2027-01-01 承認）: 旧値 5500 に +300
+theta_va = { mean = 5950.0, sd = 400.0 }   # D12 再調整 v4（2027-01-01）: 旧値 5500 に +450
 theta_ww = { mean = 6000.0, sd = 450.0 }
 w_tsu    = { mean = 350.0,  sd = 100.0 }
 w_jam    = { mean = 300.0,  sd = 90.0 }
