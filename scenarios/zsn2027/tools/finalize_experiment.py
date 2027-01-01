@@ -26,7 +26,10 @@ import aggregate  # noqa: E402
 import verify_runs  # noqa: E402
 
 KEY_METRICS = [
-    ("evacuation", "travel_time_mean_s", "所要時間の平均 [s]", 0),
+    ("evacuation", "travel_time_from_schedule_mean_s", "所要時間の平均（出発予定から）[s]", 0),
+    ("evacuation", "travel_time_mean_s", "所要時間の平均（実際の出発から）[s]", 0),
+    ("behavior", "congestion_reentry_encountered_drivers", "渋滞に遭った人", 1),
+    ("behavior", "congestion_reentry_drivers", "行動せずに渋滞を抜けて、また入った人", 1),
     ("evacuation", "unarrived_drivers", "未到着", 2),
     ("behavior", "vehicle_abandonment_rate", "乗り捨ての割合", 3),
     ("behavior", "wrong_way", "逆走", 1),
@@ -36,6 +39,53 @@ KEY_METRICS = [
     ("check", "collisions", "衝突", 2),
     ("check", "drivers_stopped_over_threshold", "300 s 以上の停止", 2),
 ]
+
+
+GROUP_LABELS = (("A_direct", "A に直接"), ("A_to_B", "A から B"), ("A_return", "A に戻った"), ("B_initial", "最初から B"))
+INFO_TIMES = (600.0, 900.0, 1200.0, 1500.0, 1800.0, 2400.0, 3000.0, 3600.0)
+
+
+def _cell(m, digits) -> str:
+    if not m or m["mean"] in ("", "nan"):
+        return ""
+    mean, lo, hi = (float(m[k]) if m[k] not in ("", "nan") else float("nan") for k in ("mean", "ci_low", "ci_high"))
+    return f"{mean:.{digits}f}" + (f"（{lo:.{digits}f}〜{hi:.{digits}f}）" if lo == lo else "")
+
+
+def v5_sections(final: Path, metrics: dict) -> list[str]:
+    """メールの本文に足す表: グループ別の所要時間、システムの有無別、情報伝達の時系列、経路変更の棄却。"""
+    lines = []
+    def table(title, prefix, labels):
+        rows = [title, "", "| 条件 | " + " | ".join(f"{label}: 人数・所要時間 [s]・未到着" for _, label in labels) + " |",
+                "|---|" + "---|" * len(labels)]
+        for cond in sorted(metrics):
+            cells = []
+            for name, _ in labels:
+                get = lambda key: metrics[cond].get(("evacuation", f"{key}[{prefix}:{name}]"))   # noqa: B023
+                cells.append(f"{_cell(get('drivers'), 0)}・{_cell(get('travel_time_from_schedule_mean_s'), 0)}・{_cell(get('unarrived_drivers'), 2)}")
+            rows.append(f"| {cond} | " + " | ".join(cells) + " |")
+        return ["", *rows]
+    if any(k[1].endswith("]") for m in metrics.values() for k in m):
+        lines += table("## 行き先のグループ別（所要時間は出発予定から）", "group", GROUP_LABELS)
+        lines += table("## システムの有無別（所要時間は出発予定から）", "system", (("with_system", "あり"), ("without_system", "なし")))
+    path = final / "information_over_time.csv"
+    if path.exists():
+        rows = [r for r in csv.DictReader(path.open(encoding="utf-8")) if float(r["time"]) in INFO_TIMES]
+        by_key = defaultdict(dict)
+        for r in rows:
+            by_key[(r["group"], r["information"], r["metric"])][float(r["time"])] = r
+        for metric, title, digits in (("max_distance_m", "最大伝搬距離 [m]", 0), ("holder_fraction", "受信割合（道路上の全車両に対して）", 3)):
+            lines += ["", f"## 情報伝達: {title}（平均と 95% CI。全時刻は information_over_time.csv）", "",
+                      "| 条件 | 情報 | " + " | ".join(f"{t:.0f} s" for t in INFO_TIMES) + " |", "|---|---|" + "---|" * len(INFO_TIMES)]
+            for (cond, info, kind), values in sorted(by_key.items()):
+                if kind == metric:
+                    lines.append(f"| {cond} | {info} | " + " | ".join(_cell(values.get(t), digits) for t in INFO_TIMES) + " |")
+    path = final / "route_change_rejected_by_edge.csv"
+    if path.exists():
+        lines += ["", "## 決意による経路変更の棄却（道路別、1 run の平均）", "", "| 条件 | 道路 | 回数 | 人数 |", "|---|---|---|---|"]
+        lines += [f"| {r['group']} | {r['edge']} | {float(r['rejected_count_mean']):.1f} | {float(r['rejected_drivers_mean']):.1f} |"
+                  for r in csv.DictReader(path.open(encoding="utf-8"))]
+    return lines
 
 
 def tail(path: Path, n: int = 15) -> str:
@@ -100,14 +150,10 @@ def main(argv=None) -> int:
         for cond in sorted(metrics):
             cells = []
             for cat, key, _, digits in KEY_METRICS:
-                m = metrics[cond].get((cat, key))
-                if not m or m["mean"] in ("", "nan"):
-                    cells.append("")
-                    continue
-                mean, lo, hi = (float(m[k]) if m[k] not in ("", "nan") else float("nan") for k in ("mean", "ci_low", "ci_high"))
-                cells.append(f"{mean:.{digits}f}" + (f"（{lo:.{digits}f}〜{hi:.{digits}f}）" if lo == lo else ""))
+                cells.append(_cell(metrics[cond].get((cat, key)), digits))
             runs = next(iter(metrics[cond].values()))["runs"]
             lines.append(f"| {cond} | {runs} | " + " | ".join(cells) + " |")
+        lines += v5_sections(final, metrics)
         lines += ["", "通信性能（情報の取得）と避難性能（所要時間・未到着）は別の指標。行動の数だけで良し悪しを判断しない。"]
     for kind in ("FAILED", "MISSING"):
         for r in status[kind][:5]:
@@ -121,7 +167,8 @@ def main(argv=None) -> int:
                                                    "verification_fail": fails}, indent=2), encoding="utf-8")
     print(summary.read_text(encoding="utf-8"))
 
-    attach = [final / n for n in ("summary.md", "metrics.csv", "conditions.json", "verification.md")]
+    attach = [final / n for n in ("summary.md", "metrics.csv", "conditions.json", "verification.md",
+                                       "information_over_time.csv", "route_change_rejected_by_edge.csv")]
     cmd = [sys.executable, str(HERE / "notify_mail.py"),
            "--subject", f"[zsn2027] {manifest['run_id']} {verdict}" + (f" (検証 FAIL {fails})" if fails else ""),
            "--body-file", str(summary), "--attach", *[str(p) for p in attach if p.exists()]]

@@ -1,0 +1,25 @@
+# ZSN2027 試走 v5（2027-01-01）: 3 条件 × 50 seed = 150 run
+#   目的: 600 台が成り立つかを新しい渋滞の判定で確かめ、t1・t2 を決める（600 台の結果だけを使う）
+#   システムなし・行動なし（θ を届かない値にする）・信号なし（基準）。調整用の seed だけを使う
+#   容量は A 200（日和山公園と周辺道路。想定値）・B 1,600（石巻専修大学 約 800 + 総合運動公園 808）で固定。終了時刻と B(t) の表は 7,200 s
+#   選ぶ基準は SPEC_v5_penetration.md の 6.1 節。DTN と V2V の差は見ない
+#   投入前に確かめること: 行動が 0 件になるか（強制 U ターンは残る）
+
+[experiment]
+name = "pilot_demand_v5"
+config = "configs/base.toml"
+seeds = "1001-1050"
+backend = "libsumo"
+
+[factors.fixed]
+noaction = [
+  'condition.communication_mode="none"', "simulation.tls_all_off=true",
+  "simulation.end_time=7200.0", "demand.vehicle_interval=5.0", "motivation.base.table_max_time=7200",
+  "attributes.active.theta_rc.mean=1000000.0", "attributes.active.theta_va.mean=1000000.0", "attributes.active.theta_ww.mean=1000000.0",
+  "attributes.cautious.theta_rc.mean=1000000.0", "attributes.cautious.theta_va.mean=1000000.0", "attributes.cautious.theta_ww.mean=1000000.0",
+]
+
+[factors.demand]
+N400 = ["demand.num_vehicles=400", "demand.vehicles_by_start_edge.-E1=200", "demand.vehicles_by_start_edge.E1=200", "shelters.ShelterA_1.capacity=200", "shelters.ShelterB_1.capacity=1600"]
+N600 = ["demand.num_vehicles=600", "demand.vehicles_by_start_edge.-E1=300", "demand.vehicles_by_start_edge.E1=300", "shelters.ShelterA_1.capacity=200", "shelters.ShelterB_1.capacity=1600"]
+N800 = ["demand.num_vehicles=800", "demand.vehicles_by_start_edge.-E1=400", "demand.vehicles_by_start_edge.E1=400", "shelters.ShelterA_1.capacity=200", "shelters.ShelterB_1.capacity=1600"]

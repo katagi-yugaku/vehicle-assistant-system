@@ -8,7 +8,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from conftest import REPO_DIR, ZSN_DIR, slow
+from zsn2027sim.config import load_config
 
 sys.path.insert(0, str(ZSN_DIR / "tools"))
 import run_experiment as rx  # noqa: E402
@@ -160,6 +163,30 @@ def test_sensitivity_v2_experiment_has_141_conditions():
     conditions = dict(rx.expand_conditions(spec))
     assert len(conditions) == 141 and len(rx.make_tasks(spec)) == 7050
     assert "dtn_allowfull" in conditions and "none_allowfull" not in conditions
+
+
+@pytest.mark.parametrize("name,count,seeds", [("main_v5", 26, (51, 100)), ("heatmap_v5", 147, (51, 100)),
+                                              ("sensitivity_v5", 30, (51, 100)), ("pilot_demand_v5", 3, (1001, 1050))])
+def test_v5_experiments_change_only_the_intended_keys(name, count, seeds):
+    """条件数・seed と、各条件の設定が base.toml から --set に書いた key だけ変わっていること。"""
+    spec = rx.load_spec(ZSN_DIR / "experiments" / f"{name}.toml")
+    conditions = rx.expand_conditions(spec)
+    assert len(conditions) == count and len(rx.make_tasks(spec)) == count * 50
+    assert {t["seed"] for t in rx.make_tasks(spec)} == set(range(seeds[0], seeds[1] + 1))
+
+    def flat(value, prefix=""):
+        if isinstance(value, dict):
+            return {k: v for key, sub in value.items() for k, v in flat(sub, f"{prefix}{key}.").items()}
+        return {prefix[:-1]: value}
+
+    base = flat(load_config(ZSN_DIR / spec["experiment"]["config"]))
+    seen = set()
+    for condition, sets in conditions:
+        cfg = flat(load_config(ZSN_DIR / spec["experiment"]["config"], sets))
+        changed = {k for k in base if cfg[k] != base[k]}
+        assert set(cfg) == set(base) and changed <= {s.split("=", 1)[0] for s in sets}, condition
+        seen.add(tuple(sorted((k, str(cfg[k])) for k in cfg)))
+    assert len(seen) == count                                          # 同じ設定の条件がない
 
 
 def test_exclude_unknown_condition_is_error():

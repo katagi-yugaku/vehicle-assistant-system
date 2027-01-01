@@ -204,6 +204,7 @@ def test_case_c_zero_duration_removes_immediately(behavior_runner, monkeypatch):
 
 
 def test_b18_wrong_way_counted_only_after_lane_change(behavior_runner, monkeypatch):
+    behavior_runner["behavior"].update(wrong_way_start_clear_distance=0.0, reset_after_action=False)   # v5 の規則は test_zsn_v5.py
     fake = _FakeTraci(lane="E101_1")
     monkeypatch.setattr(runner, "traci", fake)
     agent = _Agent()
@@ -219,6 +220,7 @@ def test_b18_wrong_way_counted_only_after_lane_change(behavior_runner, monkeypat
 
 
 def test_b18_not_moved_is_rejected(behavior_runner, monkeypatch):
+    behavior_runner["behavior"]["wrong_way_start_clear_distance"] = 0.0
     fake = _FakeTraci(lane="E101_1")
     monkeypatch.setattr(runner, "traci", fake)
     agent = _Agent()
@@ -237,8 +239,9 @@ def test_b18_edge_without_wrong_way_lane_is_infeasible(behavior_runner, monkeypa
     assert fake.types == {}                                          # 車種は切り替えない
 
 
-def test_c1_reset_is_off_by_default(behavior_runner):
-    assert behavior_runner["behavior"]["reset_after_action"] is False
+def test_c1_reset_can_be_switched_off(behavior_runner):
+    assert behavior_runner["behavior"]["reset_after_action"] is True       # v5 2.1 節（それまでは OFF）
+    behavior_runner["behavior"]["reset_after_action"] = False
 
     class Spy:
         def set_encounted_congestion_time(self, t):

@@ -59,7 +59,7 @@ class _FakeTL:
 
 
 def test_apply_signals_sets_durations(monkeypatch):
-    cfg = load_config(BASE_CONFIG)
+    cfg = load_config(BASE_CONFIG, ["simulation.tls_all_off=false"])      # v5 の基準は信号なし
     tl = _FakeTL(cfg["signals"]["tls_ids"])
     monkeypatch.setattr(runner, "traci", SimpleNamespace(trafficlight=tl))
     runner.apply_signals(cfg)

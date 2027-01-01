@@ -439,6 +439,8 @@ def transfer_agent_state(old_agent: Agent, agent: Agent) -> None:
     agent.set_target_abandoned_vehID(copy.deepcopy(old_agent.get_target_abandoned_vehID()))
     agent.set_reserved_vehicle_abandonment_edgeID(copy.deepcopy(old_agent.get_reserved_vehicle_abandonment_edgeID()))
     agent.set_route_change_uturn_flg(True)
+    agent.zsn_full_times = dict(old_agent.zsn_full_times)
+    agent.zsn_self_observed_full = set(old_agent.zsn_self_observed_full)
     agent.zsn_driver_type = getattr(old_agent, "zsn_driver_type", "")  # ZSN2027: 出力用の型
 
 

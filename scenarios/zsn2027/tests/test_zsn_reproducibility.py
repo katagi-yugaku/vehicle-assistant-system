@@ -42,8 +42,8 @@ def test_same_seed_gives_identical_output(tmp_path):
 
     summary = json.loads((a / "summary.json").read_text())
     # B5: 未到着の運転者数を必ず出す。生成 = 到着 + 未到着
-    assert summary["generated_drivers"] == 400
-    assert summary["arrived_drivers"] + summary["unarrived_drivers"] == 400
+    assert summary["generated_drivers"] == 600
+    assert summary["arrived_drivers"] + summary["unarrived_drivers"] == 600
     assert summary["loaded_modules"]["evacsim_modules"] == []
     # B2/B3: 走行中の車両の最大速度・車長が表2どおり
     for row in summary["observed_vehicle_types"]:

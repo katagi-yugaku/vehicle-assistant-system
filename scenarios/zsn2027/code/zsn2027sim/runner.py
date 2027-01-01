@@ -88,6 +88,7 @@ from zsn2027sim.core import motivation as _motivation  # noqa: E402
 from zsn2027sim.core.motivation import set_motivation_curve_dicts_to_agents  # noqa: E402
 from zsn2027sim.core.behavior_model import (  # noqa: E402
     ACTIONS,
+    CrossingTracker,
     choose_and_execute,
     count_observed,
     information_term,
@@ -96,6 +97,10 @@ from zsn2027sim.core.behavior_model import (  # noqa: E402
     table_value,
 )
 from zsn2027sim.sim import observation as _observation  # noqa: E402
+from zsn2027sim.sim import road_scan as _road_scan  # noqa: E402
+from zsn2027sim.sim.nearest_shelter import has_table_to, nearest_executable_candidate  # noqa: E402
+from zsn2027sim.sim import sections as _sections  # noqa: E402
+from zsn2027sim.sim.jam_state import WindowCongestion  # noqa: E402
 from zsn2027sim.metrics import evacuation_time as _evacuation_time  # noqa: E402
 from zsn2027sim.metrics.evacuation_time import calculate_avg_evac_time_by_route  # noqa: E402
 from zsn2027sim.maps.map_loader import init_shelter, init_custome_edge  # noqa: E402
@@ -185,6 +190,28 @@ TSUNAMI_SIGHT_POS: dict = {}           # (視認した車両, 視認時刻) → 
 INFO_TIMESERIES: list = []
 INFO_RECEIPTS: list = []
 _INFO_FIRST_HOLD: set = set()
+# v5（SPEC_v5_penetration.md）
+CAR_DEPENDENT: set = set()             # 6.6 節: 車でないと避難できない運転者の番号
+JAM: WindowCongestion | None = None    # 6.2 節: congestion_detection.mode = "window" のときだけ使う
+CROSSINGS: dict = {}                   # 2.1 節: 車両 ID → CrossingTracker
+FIRST_TIMES: dict = {}                 # 運転者番号 → {種類: 最初の時刻}（リセットで書き換わらない出力用の時刻）
+ENCOUNTERS: dict = {}                  # 運転者番号 → 渋滞に巻き込まれた時刻の並び（リセットごとに数え直す）
+LEFT_JAM: dict = {}                  # 行動せずに渋滞を抜けた運転者 → 抜けた時刻（また入るまで）
+REENTRIES: dict = {}                 # 運転者 → [渋滞の外にいた時間]（行動せずに抜けて、また入った回ごと。記録だけ）
+WW_COUNT: Counter = Counter()          # 運転者番号 → 逆走の回数
+UTURN_WAITING: dict = {}               # 6.7 節の 5: 走行中の逆走車両が通り過ぎるのを止まって待つ車両 → 待ち始めた時刻
+UTURN_ENTRANCE: dict = {}              # 6.7 節の 5: 入口まで進んで降りる車両 → 停車の予定を入れたか
+UTURN_GAVE_UP_WW: set = set()          # 6.7 節の 5: 後ろに逆走車両がいて、終端まで進んで降りる逆走車両
+UTURN_BLOCK_ROWS: list = []            # U ターンがふさがれた記録（決意・強制）
+UTURN_WAIT_TIME: dict = {}             # 運転者番号 → 待った時間の合計 [s]
+FORCED_DISMOUNT_ROWS: list = []        # 「U ターンできずに降りた人」「入口で降りた人」
+WW_START_BLOCKED: list = []            # 対向車がいて逆走を始められなかった（運転者番号, 時刻, 道路）
+SECTION_ROWS: list = []                # 6.2 節: 区間別の台数と平均速度
+DECISION_TRACE_HOOK = None             # 確認用（tools/trace_motivation.py）: 判断のたびに S・θ・結果を渡す
+
+
+def _note_first(vehID: str, kind: str, current_time: float) -> None:
+    FIRST_TIMES.setdefault(_logical_driver_id(vehID), {}).setdefault(kind, current_time)
 
 
 def _is_interval_step(current_time: float, interval: float) -> bool:
@@ -204,10 +231,20 @@ def run():
 
 
 def reset_motivation_after_action(agent: Agent, current_time: float):
-    """行動決意後にモチベーションをリセットする（C1。config behavior.reset_after_action で切り替え）。"""
+    """行動の後に動機をリセットする（C1、SPEC v5 2.1 節。config behavior.reset_after_action で切り替え）。
+
+    渋滞遭遇の印も消す: 次に渋滞に巻き込まれた時刻から B(t) を 0 から数え直す
+    （時刻だけを書き換えると、渋滞にいなくても行動の直後から B(t) が増え始める）。
+    情報は経過時間だけを 0 に戻す。持っている情報と、満杯と知っている避難地は消さない。
+    """
     if not CFG["behavior"]["reset_after_action"]:
         return
     agent.set_encounted_congestion_time(current_time)
+    agent.set_encounted_congestion_flg(False)
+    agent.zsn_full_times = {sid: current_time for sid in agent.zsn_full_times}
+    CROSSINGS.pop(agent.get_vehID(), None)
+    if JAM is not None:
+        JAM.forget(agent.get_vehID())
 
     if agent.get_shelter_full_info_obtained_flg():
         agent.set_shelter_full_info_obtained_time(current_time)
@@ -324,6 +361,37 @@ def _has_route_table(vehInfo: VehicleInfo) -> bool:
     return bool(_routing._merge_v2v_routes(vehInfo, lambda _m: None))
 
 
+def _knows_full(vehInfo, agent, shelter_id: str) -> bool:
+    """満杯と知っているか: 通信で受けた情報、または強制 U ターンで自分が見た（SPEC v5 1 節の 6）。"""
+    return (vehInfo.has_shelter_full_info(shelterID=shelter_id, threshold=CFG["communication"]["shelter_full_threshold"])
+            or (agent is not None and shelter_id in agent.zsn_self_observed_full))
+
+
+def _choose_motivated_candidate(vehID: str, current_edgeID: str, vehInfo, agent, shelter) -> tuple:
+    """SPEC v5 2 節: 変更先の候補。戻り値: (候補または None, 所要時間の差, 選び方 "table" / "nearest", 棄却の理由)
+
+    今の避難地以外で満杯と知らない避難地のどれかに、有効期限内の表の値があれば表で比べる。どれにもなければ最も近い避難地。
+    残る避難地がない場合は今までどおりの評価にまかせる（満杯と知っている避難地は候補から除かれ、同じ避難地への
+    前方の別経路だけが残りうる）。
+    """
+    cfg = CFG["route_evaluation"]
+    if cfg["nearest_fallback_without_table"]:
+        target = vehInfo.get_target_shelter()
+        remaining = {sid: s["arrival_edge"] for sid, s in CFG["shelters"].items()
+                     if sid != target and not (cfg["exclude_known_full_shelters"] and _knows_full(vehInfo, agent, sid))}
+        if remaining and not any(has_table_to(vehInfo, edge) for edge in remaining.values()):
+            best = nearest_executable_candidate(
+                veh_id=vehID, current_edge_id=current_edgeID, destinations=remaining,
+                uturn_allowed=current_edgeID in cfg["uturn_allowed_edges"])
+            return best, None, "nearest", "no executable route-change maneuver"
+    decision = evaluate_route(vehID, current_edgeID, vehInfo, agent, shelter)
+    gain = decision.time_gain if math.isfinite(decision.time_gain) else None
+    best = decision.best_candidate
+    if best is not None and cfg["require_positive_gain"] and not decision.time_gain > 0.0:
+        return None, gain, "table", "alternative is not faster than the current route"
+    return best, gain, "table", "no executable route-change maneuver"
+
+
 def _uturn_candidate_filter(_logical_id, candidate) -> bool:
     """
     U ターンの候補は DICOMO2026 と同じく避難地手前の道路（config）でだけ作る。
@@ -331,8 +399,7 @@ def _uturn_candidate_filter(_logical_id, candidate) -> bool:
     """
     if (CFG["route_evaluation"]["exclude_known_full_shelters"] and _CURRENT_EVALUATION_VEHINFO is not None
             and candidate.shelter_id != _CURRENT_EVALUATION_TARGET
-            and _CURRENT_EVALUATION_VEHINFO.has_shelter_full_info(
-                shelterID=candidate.shelter_id, threshold=CFG["communication"]["shelter_full_threshold"])):
+            and _knows_full(_CURRENT_EVALUATION_VEHINFO, _CURRENT_EVALUATION_AGENT, candidate.shelter_id)):
         return False
     if candidate.maneuver_type != "uturn":
         return True
@@ -342,11 +409,13 @@ def _uturn_candidate_filter(_logical_id, candidate) -> bool:
 _CURRENT_EVALUATION_EDGE = ""
 _CURRENT_EVALUATION_VEHINFO = None
 _CURRENT_EVALUATION_TARGET = None
+_CURRENT_EVALUATION_AGENT = None
 
 
 def evaluate_route(vehID: str, current_edgeID: str, vehInfo, agent, shelter):
     """jip_rev の evaluate_route_maneuver_decision で、現在経路と候補を秒で評価する（閾値 θ は使わない）。"""
-    global _CURRENT_EVALUATION_EDGE, _CURRENT_EVALUATION_VEHINFO, _CURRENT_EVALUATION_TARGET
+    global _CURRENT_EVALUATION_EDGE, _CURRENT_EVALUATION_VEHINFO, _CURRENT_EVALUATION_TARGET, _CURRENT_EVALUATION_AGENT
+    _CURRENT_EVALUATION_AGENT = agent
     _CURRENT_EVALUATION_EDGE = current_edgeID
     _CURRENT_EVALUATION_VEHINFO = vehInfo
     _CURRENT_EVALUATION_TARGET = vehInfo.get_target_shelter()
@@ -388,12 +457,14 @@ def execute_motivated_route_change(vehID: str, current_edgeID: str, vehInfo, age
     logical_id = ROUTE_CHANGES.logical_id(vehID)
     route_before = tuple(traci.vehicle.getRoute(vehID))
     target_before = vehInfo.get_target_shelter()
+    selection = ""
 
     def fail(reason, gain=None):
         ROUTE_CHANGES.mark_failure(
             logical_vehicle_id=logical_id, sumo_vehicle_id=vehID, decision_time=current_time,
             reason="motivation", from_edge_id=current_edgeID, target_shelter_id=target_before,
             route_before=route_before, failure_reason=reason, time_gain=gain,
+            target_before=target_before, selection=selection,
         )
         return False, vehID
 
@@ -401,11 +472,9 @@ def execute_motivated_route_change(vehID: str, current_edgeID: str, vehInfo, age
         return fail("internal junction edge")
     if current_edgeID in CFG["route_evaluation"]["route_change_prohibited_edges"]:
         return fail("route change prohibited edge")
-    decision = evaluate_route(vehID, current_edgeID, vehInfo, agent, shelter)
-    best = decision.best_candidate
+    best, gain, selection, why_not = _choose_motivated_candidate(vehID, current_edgeID, vehInfo, agent, shelter)
     if best is None:
-        return fail("no executable route-change maneuver")
-    gain = decision.time_gain if math.isfinite(decision.time_gain) else None
+        return fail(why_not, gain)
 
     if best.maneuver_type == "forward_reroute" and best.from_edge_id == current_edgeID and best.route_edges_for_sumo:
         ok, before, after, error, shelter_id = ROUTE_CHANGES.execute_set_route_edges(
@@ -420,9 +489,15 @@ def execute_motivated_route_change(vehID: str, current_edgeID: str, vehInfo, age
             agent=agent, decision_time=current_time, execution_time=current_time, reason="motivation",
             from_edge_id=current_edgeID, target_shelter_id=shelter_id, route_before=before,
             route_after=after, change_type="route_change", time_gain=gain,
+            target_before=target_before, selection=selection,
         )
         return True, vehID
 
+    blockers = _uturn_blockers(vehID, current_edgeID, best.from_edge_id, best.edge_id)
+    if blockers:
+        kind = _blocker_kind(blockers)
+        _note_uturn_blocked(vehID, current_edgeID, current_time, "motivation", kind)
+        return fail(f"u-turn blocked by a wrong-way vehicle ({kind})", gain)
     UTURN_LAST_POSITION[vehID] = traci.vehicle.getPosition(vehID)
     ok, new_vehID, before, after, error = ROUTE_CHANGES.execute_generated_vehicle_route_change(
         target_vehID=vehID, vehInfo_by_target_vehID=vehInfo, agent_by_target_vehID=agent,
@@ -436,8 +511,164 @@ def execute_motivated_route_change(vehID: str, current_edgeID: str, vehInfo, age
         agent=agent, decision_time=current_time, execution_time=current_time, reason="motivation",
         from_edge_id=best.from_edge_id, target_shelter_id=best.shelter_id, route_before=before,
         route_after=after, change_type="uturn", time_gain=gain,
+        target_before=target_before, selection=selection,
     )
     return True, new_vehID
+
+
+# =========================
+# 逆走車両による対向車線のふさがり（SPEC v5 6.7 節）
+# =========================
+
+def _is_wrong_way_vehicle(vehID: str) -> bool:
+    """逆走用の車線にいる車両（走行中・置かれた車両の両方）。"""
+    return _road_scan.on_wrong_way_lane(vehID, CFG["behavior"]["wrong_way_lane_index"],
+                                        CFG["vehicle_type"]["wrong_way_id"])
+
+
+def _uturn_blockers(vehID: str, edge: str, from_edge: str, to_edge: str, *, side: bool = True) -> list:
+    """U ターンを妨げる逆走車両: 真横（前後 車長 + 最小車間）と、U ターン後に進む方向の uturn_clear_distance 以内。
+
+    side = False なら真横の前側は見ない（逆走中の人: 後ろの車両だけを確かめる）。
+    """
+    behavior = CFG["behavior"]
+    if not behavior["uturn_blocked_by_wrong_way"] or from_edge == edge:
+        return []
+    path = traci.simulation.findRoute(from_edge, to_edge).edges
+    if not path:
+        return []
+    route, index = traci.vehicle.getRoute(vehID), traci.vehicle.getRouteIndex(vehID)
+    start = _road_scan.edge_length(from_edge) * (1.0 - traci.vehicle.getLanePosition(vehID) / _road_scan.edge_length(edge))
+    length = float(CFG["vehicle_type"]["length"]) + float(CFG["vehicle_type"]["min_gap"])
+    found = _road_scan.vehicles_on_opposite_side(
+        path, start, ahead=max(float(behavior["uturn_clear_distance"]), length), behind=length if side else 0.0,
+        behind_edge=route[index + 1] if side and index + 1 < len(route) else None,
+        accept=lambda v: v != vehID and _is_wrong_way_vehicle(v))
+    return [v for v, _ in found]
+
+
+def _blocker_kind(blockers) -> str:
+    """置かれた車両（運転者がいない）が 1 台でもあれば parked、走行中の車両だけなら moving。"""
+    return "parked" if any(_is_driverless(v) for v in blockers) else "moving"
+
+
+def _note_uturn_blocked(vehID: str, edge: str, current_time: float, reason: str, kind: str) -> None:
+    UTURN_BLOCK_ROWS.append({"driver_id": _logical_driver_id(vehID), "sumo_vehicle_id": vehID, "time": current_time,
+                             "edge": edge, "reason": reason, "blocked_by": kind})
+
+
+def _oncoming_vehicles(vehID: str) -> list:
+    """経路に沿って前方 wrong_way_start_clear_distance 以内の、反対方向の通常の車線にいる車両。"""
+    route = traci.vehicle.getRoute(vehID)[traci.vehicle.getRouteIndex(vehID):]
+    return _road_scan.vehicles_on_opposite_side(
+        route, traci.vehicle.getLanePosition(vehID), ahead=float(CFG["behavior"]["wrong_way_start_clear_distance"]),
+        behind=0.0, accept=lambda v: not _is_wrong_way_vehicle(v))
+
+
+def _stop_waiting(vehID: str, current_time: float) -> float:
+    """待つのをやめる（U ターンできた・降りることにした）。戻り値: 待った時間。"""
+    started = UTURN_WAITING.pop(vehID, None)
+    if started is None:
+        return 0.0
+    waited = current_time - started
+    driver = _logical_driver_id(vehID)
+    UTURN_WAIT_TIME[driver] = UTURN_WAIT_TIME.get(driver, 0.0) + waited
+    return waited
+
+
+def _cannot_stop_before_entrance(vehID: str, edge: str) -> bool:
+    speed = traci.vehicle.getSpeed(vehID)
+    room = _road_scan.edge_length(edge) - traci.vehicle.getLanePosition(vehID)
+    return speed * speed / (2.0 * float(CFG["vehicle_type"]["decel"])) + speed > room
+
+
+def handle_blocked_forced_uturn(vehID: str, edge: str, vehInfo, agent, shelter, from_edge: str, to_edge: str,
+                                current_time: float) -> str:
+    """満杯の避難地の手前で、強制 U ターンができるかを確かめる（SPEC v5 6.7 節の 5）。
+
+    "uturn": U ターンしてよい / "stay": この step の処理は終わり（止まって待つ・車を降りた）
+    "go_on": U ターンせずに進む（逆走車線の終端まで、または入口まで進んで降りる）
+    """
+    if not CFG["behavior"]["uturn_blocked_by_wrong_way"]:
+        return "uturn"
+    if vehID in UTURN_GAVE_UP_WW:
+        return "go_on"
+    if agent.get_wrong_way_driving_flg():
+        if vehID in UTURN_WAITING:
+            _stop_waiting(vehID, current_time)
+            traci.vehicle.setSpeed(vehID, -1)
+        blockers = _uturn_blockers(vehID, edge, from_edge, to_edge, side=False)
+        if not blockers:
+            return "uturn"
+        UTURN_GAVE_UP_WW.add(vehID)
+        _note_uturn_blocked(vehID, edge, current_time, "shelter_full_wrong_way", _blocker_kind(blockers))
+        return "go_on"
+    if vehID in UTURN_ENTRANCE:
+        return _drive_to_entrance(vehID, edge, vehInfo, agent, shelter, current_time)
+    blockers = _uturn_blockers(vehID, edge, from_edge, to_edge)
+    if not blockers:
+        _stop_waiting(vehID, current_time)
+        return "uturn"
+    kind = _blocker_kind(blockers)
+    previous = [r for r in UTURN_BLOCK_ROWS[-50:] if r["sumo_vehicle_id"] == vehID and r["reason"] == "shelter_full"]
+    if not previous or previous[-1]["blocked_by"] != kind:
+        _note_uturn_blocked(vehID, edge, current_time, "shelter_full", kind)   # 待っている間は 1 回と数える
+    if kind == "moving" and not (vehID not in UTURN_WAITING and _cannot_stop_before_entrance(vehID, edge)):
+        UTURN_WAITING.setdefault(vehID, current_time)
+        HEAD_ON_UNTIL.pop(vehID, None)
+        traci.vehicle.setSpeed(vehID, 0.0)
+        return "stay"
+    waited = _stop_waiting(vehID, current_time)
+    if _logical_driver_id(vehID) in CAR_DEPENDENT:
+        traci.vehicle.setSpeed(vehID, -1)
+        UTURN_ENTRANCE[vehID] = False
+        return _drive_to_entrance(vehID, edge, vehInfo, agent, shelter, current_time)
+    _leave_car_at_full_shelter(vehID, edge, vehInfo, agent, shelter, current_time, "uturn_blocked", waited)
+    return "stay"
+
+
+def _drive_to_entrance(vehID: str, edge: str, vehInfo, agent, shelter, current_time: float) -> str:
+    """列に従って入口（満杯の避難地の手前の道路の車道の終わり）まで進み、そこで降りる。"""
+    behavior = CFG["behavior"]
+    if not UTURN_ENTRANCE[vehID]:
+        lane = int(behavior["head_on_opposite_lane_index"])       # 通常の車線（車道）
+        stop = traci.lane.getLength(f"{edge}_{lane}") - float(behavior["ww_dismount_stop_margin"])
+        try:
+            traci.vehicle.setStop(vehID, edge, pos=stop, laneIndex=lane, duration=float(CFG["simulation"]["end_time"]))
+            UTURN_ENTRANCE[vehID] = True
+        except traci.exceptions.TraCIException:
+            if _cannot_stop_before_entrance(vehID, edge):
+                _leave_car_at_full_shelter(vehID, edge, vehInfo, agent, shelter, current_time, "at_entrance", 0.0)
+                return "stay"
+        return "go_on"
+    if traci.vehicle.isStopped(vehID):
+        _leave_car_at_full_shelter(vehID, edge, vehInfo, agent, shelter, current_time, "at_entrance", 0.0)
+        return "stay"
+    return "go_on"
+
+
+def _leave_car_at_full_shelter(vehID, edge, vehInfo, agent, shelter, current_time, how: str, waited: float) -> bool:
+    """U ターンできずに車を降りて歩く。決意による乗り捨てには数えない。車は乗り捨てと同じ時間だけふさいでから取り除く。"""
+    global PEDESTRIAN_COUNT
+    position = traci.vehicle.getLanePosition(vehID)
+    PEDESTRIAN_COUNT, pedestrianID, walking = vehicle_abandant_behavior(
+        current_vehID=vehID, current_edgeID=edge, agent_by_current_vehID=agent, vehInfo_by_target_vehID=vehInfo,
+        PEDESTRIAN_COUNT=PEDESTRIAN_COUNT, STOPPING_TIME_IN_SHELTER=STOPPING_TIME_IN_SHELTER, shelter=shelter)
+    if pedestrianID is None:
+        traci.vehicle.setSpeed(vehID, 0.0)       # 満杯の避難地に入れない。次の step にもう一度試す
+        return False
+    agent.set_vehicle_abandoned_flg(False)       # 決意による乗り捨てではない
+    for state in (UTURN_ENTRANCE, WW_PENDING, HEAD_ON_UNTIL):
+        state.pop(vehID, None)
+    traci.vehicle.setSpeed(vehID, 0.0)
+    removed_at = current_time + float(CFG["behavior"]["abandoned_block_duration"])
+    ABANDONED_BLOCKING[vehID] = removed_at
+    FORCED_DISMOUNT_ROWS.append({
+        "driver_id": _logical_driver_id(vehID), "sumo_vehicle_id": vehID, "pedestrian_id": pedestrianID,
+        "time": current_time, "how": how, "edge": edge, "lane_position": position, "walking_distance": walking,
+        "waited_s": waited, "vehicle_removed_at": removed_at,
+    })
+    return True
 
 
 def _heading(vehID: str) -> tuple:
@@ -487,6 +718,9 @@ def apply_head_on_slowdown(vehIDs, current_time: float) -> None:
         if vehID not in active:
             del HEAD_ON_UNTIL[vehID]
             continue
+        if vehID in UTURN_WAITING or any(r["sumo_vehicle_id"] == vehID for r in FORCED_DISMOUNT_ROWS):
+            del HEAD_ON_UNTIL[vehID]      # v5 6.7 節: 止まって待つ車両・降りて置かれた車両を動かさない
+            continue
         if current_time <= HEAD_ON_UNTIL[vehID]:
             traci.vehicle.setSpeed(vehID, speed)
             traci.vehicle.setColor(vehID, (255, 255, 0))
@@ -504,8 +738,15 @@ def _acquired_times(agent) -> dict:
     return {
         "tsu": agent.get_tsunami_info_obtained_time() if agent.get_tsunami_info_obtained_flg() else None,
         "jam": agent.get_route_congestion_info_obtained_time() if agent.get_route_congestion_info_obtained_flg() else None,
-        "full": agent.get_shelter_full_info_obtained_time() if agent.get_shelter_full_info_obtained_flg() else None,
+        "full": _full_acquired_time(agent),
     }
+
+
+def _full_acquired_time(agent):
+    """満杯の分の起点。v5 6.4 節: 今の目的地の満杯情報だけ（false なら、一度得た満杯情報が行き先を変えた後も残る）。"""
+    if CFG["information"]["full_motivation_current_target_only"]:
+        return agent.zsn_full_times.get(agent.get_target_shelter())
+    return agent.get_shelter_full_info_obtained_time() if agent.get_shelter_full_info_obtained_flg() else None
 
 
 def compute_motivations(vehID: str, edge: str, agent, current_time: float, step_cache, pedestrianIDs) -> tuple:
@@ -532,17 +773,29 @@ def compute_motivations(vehID: str, edge: str, agent, current_time: float, step_
 
 
 def decide_and_act(vehID, edge, vehInfo, agent, shelter, current_time, step_cache, pedestrianIDs):
-    """A8: 3 つの S を先に計算し、閾値を超えた行動を θ の小さい順に試す。実行不能なら次の行動へ。"""
+    """A8: 3 つの S を先に計算し、閾値を超えた行動を順に試す。実行不能なら次の行動へ。
+    順番は behavior.action_selection（theta_order = θ の小さい順、first_crossing = 早く閾値を超えた順。SPEC v5 2.1 節）。"""
     S, _parts = compute_motivations(vehID, edge, agent, current_time, step_cache, pedestrianIDs)
     theta = {"rc": agent.get_route_change_threshold(), "ww": agent.get_wrong_way_driving_threshold(),
              "va": agent.get_vehicle_abandoned_threshold()}
+    behavior = CFG["behavior"]
+    crossing = None
+    if behavior["action_selection"] == "first_crossing":
+        crossing = CROSSINGS.setdefault(vehID, CrossingTracker()).update(current_time, S, theta)
+    logical_id = ROUTE_CHANGES.logical_id(vehID)
+    car_dependent = _logical_driver_id(vehID) in CAR_DEPENDENT
     available = []
-    if (not agent.get_evacuation_route_changed_flg()
-            and not ROUTE_CHANGES.already_changed_by_motivation(ROUTE_CHANGES.logical_id(vehID))):
+    if behavior["max_route_changes"] == 1:
+        # 今までの動作: 強制 U ターンをした後も、決意による変更をしない
+        can_change = (not agent.get_evacuation_route_changed_flg()
+                      and not ROUTE_CHANGES.already_changed_by_motivation(logical_id))
+    else:
+        can_change = not ROUTE_CHANGES.motivated_limit_reached(logical_id)
+    if can_change and (behavior["route_change_while_wrong_way"] or not agent.get_wrong_way_driving_flg()):
         available.append("rc")
-    if not agent.get_wrong_way_driving_flg() and vehID not in WW_PENDING:
+    if not agent.get_wrong_way_driving_flg() and vehID not in WW_PENDING and not car_dependent:
         available.append("ww")
-    if not agent.get_vehicle_abandoned_flg():
+    if not agent.get_vehicle_abandoned_flg() and not car_dependent:
         available.append("va")
     result_vehicle = {"id": vehID}
 
@@ -560,7 +813,7 @@ def decide_and_act(vehID, edge, vehInfo, agent, shelter, current_time, step_cach
             diag.note_exception(f"action_{action}", exc)
             return False, f"TraCI error: {exc}"
 
-    decision = choose_and_execute(S, theta, available, execute)
+    decision = choose_and_execute(S, theta, available, execute, crossing_time=crossing)
     for action in decision.exceeded:
         DECISION_STATS[f"exceeded_{action}"] += 1
     for action, reason in decision.rejected:
@@ -570,6 +823,10 @@ def decide_and_act(vehID, edge, vehInfo, agent, shelter, current_time, step_cach
         DECISION_STATS[f"executed_{decision.executed}"] += 1
         if decision.executed in ("rc", "va"):
             reset_motivation_after_action(agent=_active_agent(result_vehicle["id"]) or agent, current_time=current_time)
+            CROSSINGS.pop(vehID, None)
+    if DECISION_TRACE_HOOK is not None:
+        DECISION_TRACE_HOOK(time=current_time, vehicle=vehID, edge=edge, S=S, theta=theta, parts=_parts,
+                            crossing=crossing, available=available, decision=decision)
     return decision
 
 
@@ -580,6 +837,9 @@ def request_wrong_way(vehID: str, edge: str, current_time: float):
         return False, "wrong-way forbidden edge"
     if traci.edge.getLaneNumber(edge) <= behavior["wrong_way_lane_index"]:
         return False, "no wrong-way lane on this edge"
+    if behavior["wrong_way_start_clear_distance"] > 0 and _oncoming_vehicles(vehID):
+        WW_START_BLOCKED.append((_logical_driver_id(vehID), current_time, edge))     # SPEC v5 6.7 節の 2
+        return False, "oncoming vehicle ahead"
     # 地図 v2（案 A）: lane 2 は逆走用の車種だけが通れる。車種を切り替えてから車線を移る
     traci.vehicle.setType(vehID, CFG["vehicle_type"]["wrong_way_id"])
     traci.vehicle.changeLane(vehID=vehID, laneIndex=behavior["wrong_way_lane_index"],
@@ -609,6 +869,7 @@ def confirm_wrong_way(vehIDs, current_time: float) -> None:
             WW_STATS["confirmed"] += 1
             WRONG_WAY_SUCCESS_COUNT += 1
             WW_CONFIRMED.add(_logical_driver_id(vehID))
+            WW_COUNT[_logical_driver_id(vehID)] += 1
             if behavior["ww_dismount_enabled"]:
                 WW_DISMOUNT_TARGET[vehID] = None     # 停車の予定は process_ww_dismount で入れる
         elif current_time - requested_at >= behavior["wrong_way_confirm_window"]:
@@ -921,7 +1182,7 @@ def record_information_metrics(vehIDs, current_time: float, step_cache) -> None:
                 INFO_RECEIPTS.append({
                     "driver_id": driver, "kind": kind, "key": key, "first_hold_time": current_time,
                     "source_time": record.source_time, "delay_s": current_time - float(record.source_time),
-                    "relay_hops": record.relay_hops, "origin_type": record.origin_type,
+                    "relay_hops": record.relay_hops, "origin_type": record.origin_type, "origin_id": record.origin_id,
                 })
     n = len(vehicles)
     row = {"time": current_time, "vehicles_in_network": n}
@@ -947,6 +1208,33 @@ def _is_driverless(vehID: str) -> bool:
     return vehID in ABANDONED_BLOCKING or vehID in WW_PARKED
 
 
+def _in_congestion(vehID: str) -> bool:
+    """渋滞の中にいるか（判断の時刻ごと）。v5 6.2 節: mode = "window" は直近の平均速度と前方の台数で決める。"""
+    if JAM is None:
+        return is_vehID_in_congested_edge(vehID=vehID, threshold_speed=THRESHOLD_SPEED)
+    return JAM.update(vehID, lambda: _road_scan.count_vehicles_ahead(
+        vehID, float(CFG["congestion_detection"]["ahead_distance"]), CFG["behavior"]["wrong_way_lane_index"],
+        CFG["vehicle_type"]["wrong_way_id"]))
+
+
+def _note_reentry(driver: str, inside: bool, encountered: bool, current_time: float) -> None:
+    """行動せずに渋滞を抜けて、また入った回を記録する（B(t) は戻さないので、外にいた時間も B(t) に入る）。判断には使わない。"""
+    if not encountered:
+        LEFT_JAM.pop(driver, None)           # まだ遭っていない、または行動してリセットした
+    elif not inside:
+        LEFT_JAM.setdefault(driver, current_time)
+    elif driver in LEFT_JAM:
+        REENTRIES.setdefault(driver, []).append(current_time - LEFT_JAM.pop(driver))
+
+
+def _after_uturn(old_vehID: str, new_vehID: str) -> None:
+    """U ターンした車両は通常の車線に戻る。逆走中に経路変更を選ばない設定では、逆走中の印も消す
+    （残すと、反対方向に通常どおり走っているのに、その後ずっと経路変更も逆走も選べない）。"""
+    CROSSINGS.pop(old_vehID, None)
+    if not CFG["behavior"]["route_change_while_wrong_way"]:
+        agent_by_vehID_dict[new_vehID].set_wrong_way_driving_flg(False)
+
+
 def _active_agent(vehID: str):
     return agent_by_vehID_dict.get(vehID)
 
@@ -966,6 +1254,13 @@ def control_vehicles():
 
     # T_cur（自車の直近の平均速度）の記録（jip_rev: runner の control_vehicles の先頭）
     _routing.update_own_speed_tracker(vehIDs, current_time)
+    if JAM is not None:
+        JAM.keep_only(vehIDs)
+        for vehID in vehIDs:
+            JAM.record(vehID, current_time, traci.vehicle.getDistance(vehID))
+    section_cfg = CFG["section_congestion"]
+    if section_cfg["interval_s"] > 0 and _is_interval_step(current_time, section_cfg["interval_s"]):
+        SECTION_ROWS.extend(_sections.sample(current_time, section_cfg["sections"], behavior["wrong_way_lane_index"]))
 
     # B21: U ターンで追加した車両の挿入待ち
     for vehID in list(PENDING_UTURN_INSERTION):
@@ -1040,6 +1335,7 @@ def control_vehicles():
                     shelter_list=shelter_list,
                     agent=agent_by_current_vehID,
                 )
+                outcome = "uturn"
             except traci.exceptions.TraCIException as e:
                 diag.note_exception("full_shelter_uturn", e)
                 continue
@@ -1048,6 +1344,13 @@ def control_vehicles():
                     # DICOMO2026 実装と同じく、候補がなければこの車両の処理を打ち切る
                     diag.note_exception("full_shelter_uturn_no_candidate")
                     continue
+                outcome = handle_blocked_forced_uturn(
+                    current_vehID, current_edgeID, vehInfo_by_current_vehID, agent_by_current_vehID,
+                    shelter_for_current_vehID, from_edgeID, to_edge_list[0], current_time)
+                if outcome == "stay":
+                    continue
+            if from_edgeID != "" and shelterID != "" and outcome == "uturn":
+                target_before = vehInfo_by_current_vehID.get_target_shelter()
                 logical_id = ROUTE_CHANGES.logical_id(current_vehID)
                 UTURN_LAST_POSITION[current_vehID] = traci.vehicle.getPosition(current_vehID)
                 ok, new_vehID, before, after, error = ROUTE_CHANGES.execute_generated_vehicle_route_change(
@@ -1065,14 +1368,17 @@ def control_vehicles():
                         sumo_vehicle_id_after=new_vehID, agent=agent_by_current_vehID,
                         decision_time=current_time, execution_time=current_time, reason="shelter_full",
                         from_edge_id=from_edgeID, target_shelter_id=shelterID, route_before=before,
-                        route_after=after, change_type="uturn",
+                        route_after=after, change_type="uturn", target_before=target_before,
                     )
+                    if CFG["route_evaluation"]["forced_uturn_marks_full"]:
+                        agent_by_vehID_dict[new_vehID].zsn_self_observed_full.add(target_before)
+                    _after_uturn(current_vehID, new_vehID)
                     reset_motivation_after_action(agent=_active_agent(new_vehID), current_time=current_time)
                     continue
                 ROUTE_CHANGES.mark_failure(
                     logical_vehicle_id=logical_id, sumo_vehicle_id=current_vehID, decision_time=current_time,
                     reason="shelter_full", from_edge_id=from_edgeID, target_shelter_id=shelterID,
-                    route_before=before, failure_reason=error, change_type="uturn",
+                    route_before=before, failure_reason=error, change_type="uturn", target_before=target_before,
                 )
 
         # B6・B7: 逆走車両と、前方から向かってくる対向車両
@@ -1090,7 +1396,8 @@ def control_vehicles():
                 edgeID_near_shelter=vehInfo_by_current_vehID.get_edgeID_connect_target_shelter(),
                 custome_edge_list=custome_edge_list,
             )
-            if pre_edgeID_near_shelter_flag and not vehInfo_by_current_vehID.get_decline_edge_arrival_flag():
+            if (pre_edgeID_near_shelter_flag and vehInfo_by_current_vehID.get_target_shelter() in slope["shelters"]
+                    and not vehInfo_by_current_vehID.get_decline_edge_arrival_flag()):
                 local_density = get_local_density(vehID=current_vehID, radius=slope["density_radius"])
                 apply_gap_density_speed_control(
                     vehID=current_vehID,
@@ -1111,13 +1418,20 @@ def control_vehicles():
                         and vehInfo_by_current_vehID.has_tsunami_precursor_info()):
                     agent_by_current_vehID.set_tsunami_info_obtained_time(current_time)
                     agent_by_current_vehID.set_tsunami_info_obtained_flg(True)
+                    _note_first(current_vehID, "tsunami", current_time)
                     INFO_ACQUIRED["tsunami"] += 1
+                if info_cfg["full_motivation_current_target_only"]:
+                    target = agent_by_current_vehID.get_target_shelter()
+                    if target not in agent_by_current_vehID.zsn_full_times and vehInfo_by_current_vehID.has_shelter_full_info(
+                            shelterID=target, threshold=CFG["communication"]["shelter_full_threshold"]):
+                        agent_by_current_vehID.zsn_full_times[target] = current_time
                 if (not agent_by_current_vehID.get_shelter_full_info_obtained_flg()
                         and vehInfo_by_current_vehID.has_shelter_full_info(
                             shelterID=agent_by_current_vehID.get_target_shelter(),
                             threshold=CFG["communication"]["shelter_full_threshold"])):
                     agent_by_current_vehID.set_shelter_full_info_obtained_time(current_time)
                     agent_by_current_vehID.set_shelter_full_info_obtained_flg(True)
+                    _note_first(current_vehID, "shelter_full", current_time)
                     INFO_ACQUIRED["shelter_full"] += 1
             # A2: 混雑情報（経路平均の表は通信でしか得られない。判定は T_step ごと）
             if (vehInfo_by_current_vehID.get_vehicle_comm_enabled_flag() and is_decision_step
@@ -1126,14 +1440,20 @@ def control_vehicles():
                                             agent_by_current_vehID, shelter_for_current_vehID):
                     agent_by_current_vehID.set_route_congestion_info_obtained_time(current_time)
                     agent_by_current_vehID.set_route_congestion_info_obtained_flg(True)
+                    _note_first(current_vehID, "congestion_info", current_time)
                     INFO_ACQUIRED["congestion"] += 1
 
-            if (is_decision_step and current_vehID not in WW_PENDING
-                    and is_vehID_in_congested_edge(vehID=current_vehID, threshold_speed=THRESHOLD_SPEED)):
+            in_congestion = is_decision_step and current_vehID not in WW_PENDING and _in_congestion(current_vehID)
+            if is_decision_step and current_vehID not in WW_PENDING:
+                _note_reentry(_logical_driver_id(current_vehID), in_congestion,
+                              agent_by_current_vehID.get_encounted_congestion_flg(), current_time)
+            if in_congestion:
                 traci.vehicle.setColor(current_vehID, (255, 0, 0))
                 if not agent_by_current_vehID.get_encounted_congestion_flg():
                     agent_by_current_vehID.set_encounted_congestion_time(current_time)
                     agent_by_current_vehID.set_encounted_congestion_flg(True)
+                    _note_first(current_vehID, "congestion", current_time)
+                    ENCOUNTERS.setdefault(_logical_driver_id(current_vehID), []).append(current_time)
                 decision = decide_and_act(current_vehID, current_edgeID, vehInfo_by_current_vehID,
                                           agent_by_current_vehID, shelter_for_current_vehID,
                                           current_time, step_cache, pedestrianIDs)
@@ -1221,7 +1541,12 @@ def _configure_modules(cfg: dict) -> None:
         k=slope["density_coeff_k"], inflection=slope["density_coeff_inflection"], coeff_min=slope["density_coeff_min"]
     )
     configure_density_normalizer(slope["density_normalizer"])
-    configure_congestion_detection(**cfg["congestion_detection"])
+    jam = cfg["congestion_detection"]
+    configure_congestion_detection(**{k: jam[k] for k in (
+        "leader_search_dist", "leader_gap_threshold", "density_threshold", "front_vehicle_threshold")})
+    global JAM
+    JAM = WindowCongestion(window_s=jam["window_s"], enter_speed=jam["enter_speed"], exit_speed=jam["exit_speed"],
+                           min_vehicles_ahead=jam["min_vehicles_ahead"]) if jam["mode"] == "window" else None
     _vehicle_generation.VEHICLE_TYPE_ID = cfg["vehicle_type"]["id"]
     _abandonment.PEDESTRIAN_TYPE_ID = cfg["pedestrian_type"]["id"]
 
@@ -1299,6 +1624,11 @@ def _reset_state() -> None:
     for container in (STUCK_EVENTS, INFO_TIMESERIES, INFO_RECEIPTS):
         container.clear()
     ABANDONMENT_ROWS.clear()
+    for container in (CAR_DEPENDENT, CROSSINGS, FIRST_TIMES, ENCOUNTERS, LEFT_JAM, REENTRIES, WW_COUNT, UTURN_WAITING, UTURN_ENTRANCE,
+                      UTURN_GAVE_UP_WW, UTURN_BLOCK_ROWS, UTURN_WAIT_TIME, FORCED_DISMOUNT_ROWS, WW_START_BLOCKED,
+                      SECTION_ROWS):
+        container.clear()
+    _road_scan.reset()
     _observation.reset()
     _SEEN_SUMO_VEHICLES.clear()
     diag.reset()
@@ -1507,6 +1837,10 @@ def prepare(argv=None) -> dict:
     equipment_rng = make_rng(seed, "equipment")
     type_draws = {vehID: float(type_rng.random()) for vehID in vehID_list}
     equipment_draws = {vehID: float(equipment_rng.random()) for vehID in vehID_list}
+    # v5 6.6 節: 車でないと避難できない人。専用の stream なので、割合が 0 ならほかの乱数も結果も変わらない
+    car_rng = make_rng(seed, "car_dependent")
+    CAR_DEPENDENT.update(_logical_driver_id(vehID) for vehID in vehID_list
+                         if float(car_rng.random()) < float(cfg["condition"]["car_dependent_rate"]))
     # 通信方式 none では通信機器を割り当てない（全車両が通信不可）
     equipped_rate = 0.0 if COMM_MODE == "none" else float(cfg["condition"]["v2v_capable_rate"])
 
@@ -1543,6 +1877,7 @@ def prepare(argv=None) -> dict:
         vehInfo_by_vehID_dict=vehInfo_by_vehID_dict,
         agent_list=agent_list,
         vehInfo_list=vehInfo_list,
+        max_motivated_changes=cfg["behavior"]["max_route_changes"],
     )
 
     initial_agents = list(agent_list)  # 初期抽選値の記録用（U ターンで Agent が置き換わる前）
@@ -1592,6 +1927,7 @@ def finish(context: dict) -> Path:
     summary = build_summary(cfg, initial_agents, still_vehicles, still_persons)
     modules = provenance.loaded_module_report()
     summary["loaded_modules"] = modules
+    summary["v5"] = build_v5_summary(initial_agents, equipment_draws)
     (run_dir / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
     write_arrivals(run_dir / "arrivals.csv")
     write_agents(run_dir / "agents.csv", initial_agents, type_draws, equipment_draws)
@@ -1599,6 +1935,7 @@ def finish(context: dict) -> Path:
     write_abandonment(run_dir / "abandonment.csv")
     write_ww_dismount(run_dir / "ww_dismount.csv")
     write_vehicles(run_dir / "vehicles.csv", initial_agents, equipment_draws)
+    write_v5_outputs(run_dir, initial_agents, equipment_draws)
     write_rows(run_dir / "information_timeseries.csv", INFO_TIMESERIES)
     write_rows(run_dir / "information_receipts.csv", INFO_RECEIPTS)
     if modules["evacsim_modules"] or modules["foreign_repo_modules"]:
@@ -1725,7 +2062,8 @@ def write_route_changes(path: Path) -> None:
     rows = ROUTE_CHANGES.event_rows()
     fields = ["event_id", "logical_vehicle_id", "sumo_vehicle_id_before", "sumo_vehicle_id_after",
               "decision_time", "execution_time", "reason", "change_type", "from_edge_id",
-              "target_shelter_id", "success", "failure_reason", "time_gain", "route_before", "route_after"]
+              "target_shelter_id", "success", "failure_reason", "time_gain", "route_before", "route_after",
+              "target_before", "selection"]
     with path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields)
         writer.writeheader()
@@ -1759,9 +2097,9 @@ def _congestion_duration_summary() -> dict:
     arrivals = {}
     for sumo_id, t in arrival_time_by_vehID_dict.items():
         arrivals[_logical_driver_id(sumo_id)] = t
-    durations = [arrivals[d] - a.get_encounted_congestion_time() for d, a in final_agent.items()
-                 if a.get_encounted_congestion_flg() and d in arrivals]
-    encountered = sum(1 for a in final_agent.values() if a.get_encounted_congestion_flg())
+    first = {d: FIRST_TIMES[d]["congestion"] for d in final_agent if "congestion" in FIRST_TIMES.get(d, {})}
+    durations = [arrivals[d] - t for d, t in first.items() if d in arrivals]
+    encountered = len(first)
     return {"encountered_drivers": encountered, "encountered_and_arrived": len(durations),
             "mean_s": float(np.mean(durations)) if durations else None}
 
@@ -1795,7 +2133,8 @@ def write_vehicles(path: Path, initial_agents, equipment_draws) -> None:
         agent = final_agent.get(driver, initial)
         actual_depart = agent.get_created_time() if agent.get_created_time_flg() else None
         arr_time, mode = arrival.get(driver, (None, "none"))
-        first_congestion = agent.get_encounted_congestion_time() if agent.get_encounted_congestion_flg() else None
+        first = FIRST_TIMES.get(driver, {})       # 最初の時刻（行動後のリセットで書き換わらない）
+        first_congestion = first.get("congestion")
         rows.append({
             "driver_id": driver, "initial_sumo_id": init_id, "driver_type": getattr(initial, "zsn_driver_type", ""),
             "comm_enabled": equipment_draws[init_id] < (0.0 if COMM_MODE == "none" else CFG["condition"]["v2v_capable_rate"]),
@@ -1811,9 +2150,148 @@ def write_vehicles(path: Path, initial_agents, equipment_draws) -> None:
             "ww_dismount_time": dismounted.get(driver, {}).get("dismount_time"),
             "ww_dismount_edge": dismounted.get(driver, {}).get("edge"),
             "ww_dismount_walk_m": dismounted.get(driver, {}).get("walking_distance"),
-            "tsunami_info_time": agent.get_tsunami_info_obtained_time() if agent.get_tsunami_info_obtained_flg() else None,
-            "congestion_info_time": agent.get_route_congestion_info_obtained_time() if agent.get_route_congestion_info_obtained_flg() else None,
-            "shelter_full_info_time": agent.get_shelter_full_info_obtained_time() if agent.get_shelter_full_info_obtained_flg() else None,
+            "tsunami_info_time": first.get("tsunami"),
+            "congestion_info_time": first.get("congestion_info"),
+            "shelter_full_info_time": first.get("shelter_full"),
             "max_waiting_s": MAX_WAITING.get(driver, 0.0),
         })
     write_rows(path, rows)
+
+
+# =========================
+# v5 の出力（SPEC_v5_penetration.md 4 節の最後、6・6.1・6.2・6.6・6.7 節）
+# =========================
+
+def driver_rows(initial_agents, equipment_draws) -> list[dict]:
+    """運転者ごとの v5 の項目（drivers.csv）。vehicles.csv の列は今までのまま変えない。
+
+    group: A_direct = 最初の目的地 A のまま / A_to_B = A から B へ変えた（決意・強制）/ A_return = 変えた後に A へ戻った /
+           B_initial = 最初から B へ向かった。所要時間の主な指標は出発予定から（道路に入れず待つ時間を含む）。
+    """
+    final_agent = {_logical_driver_id(a.get_vehID()): a for a in agent_list}
+    arrival = {_logical_driver_id(k): (t, "foot" if k.startswith("ped_") else "vehicle")
+               for k, t in arrival_time_by_vehID_dict.items()}
+    events: dict = {}
+    for e in ROUTE_CHANGES.events:
+        events.setdefault(e.logical_vehicle_id, []).append(e)
+    abandoned = {r["driver_id"] for r in ABANDONMENT_ROWS}
+    gave_up = {r["driver_id"]: r for r in FORCED_DISMOUNT_ROWS}
+    first_shelter, rows = next(iter(CFG["shelters"])), []
+    for initial in initial_agents:
+        init_id = initial.get_vehID()
+        driver = _logical_driver_id(init_id)
+        agent = final_agent.get(driver, initial)
+        mine = events.get(init_id, [])
+        done = [e for e in mine if e.success and e.reason == "motivation"]
+        moved = [e for e in mine if e.success and e.target_before != e.target_shelter_id]
+        start_shelter = "_".join(init_id.split("_")[1:3])
+        if start_shelter != first_shelter:
+            group = "B_initial"
+        elif not moved:
+            group = "A_direct"
+        else:
+            group = "A_return" if moved[-1].target_shelter_id == first_shelter else "A_to_B"
+        depart = agent.get_created_time() if agent.get_created_time_flg() else None
+        arrived, mode = arrival.get(driver, (None, "none"))
+        scheduled = SCHEDULED_DEPART[init_id]
+        rows.append({
+            "driver_id": driver, "group": group, "initial_shelter": start_shelter,
+            "comm_enabled": equipment_draws[init_id] < (0.0 if COMM_MODE == "none" else CFG["condition"]["v2v_capable_rate"]),
+            "car_dependent": driver in CAR_DEPENDENT,
+            "insertion_wait": None if depart is None else depart - scheduled,
+            "travel_time_from_schedule": None if arrived is None else arrived - scheduled,
+            "travel_time": None if arrived is None or depart is None else arrived - depart,
+            "arrival_mode": mode, "arrival_shelter": ARRIVAL_SHELTER.get(driver, ""),
+            "congestion_encounters": len(ENCOUNTERS.get(driver, [])),
+            "congestion_reentries": len(REENTRIES.get(driver, [])),
+            "outside_congestion_s": sum(REENTRIES.get(driver, [])),
+            "route_changes_motivated": len(done),
+            "route_changes_table": sum(e.selection == "table" for e in done),
+            "route_changes_nearest": sum(e.selection == "nearest" for e in done),
+            "route_changes_rejected": sum(not e.success and e.reason == "motivation" for e in mine),
+            "forced_uturns": sum(e.success and e.reason == "shelter_full" for e in mine),
+            "wrong_way_count": WW_COUNT[driver],
+            "abandoned": driver in abandoned,
+            "left_car_at_full_shelter": gave_up.get(driver, {}).get("how", ""),
+            "left_car_walk_m": gave_up.get(driver, {}).get("walking_distance"),
+            "uturn_wait_s": UTURN_WAIT_TIME.get(driver, 0.0),
+            "actions": len(done) + WW_COUNT[driver] + (driver in abandoned),
+        })
+    return rows
+
+
+def _group_stats(rows: list[dict]) -> dict:
+    def mean(key):
+        values = [r[key] for r in rows if r[key] is not None]
+        return float(np.mean(values)) if values else None
+    return {"drivers": len(rows), "unarrived": sum(r["arrival_mode"] == "none" for r in rows),
+            "travel_time_from_schedule_mean_s": mean("travel_time_from_schedule"), "travel_time_mean_s": mean("travel_time"),
+            "actions_per_driver": mean("actions"), "route_changes_motivated": sum(r["route_changes_motivated"] for r in rows),
+            "wrong_way": sum(r["wrong_way_count"] for r in rows), "abandoned": sum(r["abandoned"] for r in rows),
+            "arrived_at": dict(sorted(Counter(r["arrival_shelter"] for r in rows if r["arrival_shelter"]).items()))}
+
+
+def _count_and_drivers(pairs) -> dict:
+    """(区分, 運転者) の並び → 区分ごとの回数と人数。"""
+    out: dict = {}
+    for key, driver in pairs:
+        out.setdefault(key, []).append(driver)
+    return {k: {"count": len(v), "drivers": len(set(v))} for k, v in sorted(out.items())}
+
+
+def build_v5_summary(initial_agents, equipment_draws) -> dict:
+    rows = driver_rows(initial_agents, equipment_draws)
+    motivated = [e for e in ROUTE_CHANGES.events if e.reason == "motivation"]
+    done = [e for e in motivated if e.success]
+    rejected = [e for e in motivated if not e.success]
+    enabled = {r["driver_id"]: r["comm_enabled"] for r in rows}
+    times: dict = {}
+    for e in done:
+        times.setdefault(e.logical_vehicle_id, []).append(e.execution_time)
+    intervals = [b - a for t in times.values() for a, b in zip(t, t[1:])]
+    counts = Counter(min(r["route_changes_motivated"], 3) for r in rows)
+    waits = [r["insertion_wait"] for r in rows if r["insertion_wait"] is not None]
+    section_cfg = CFG["section_congestion"]
+    def system(e):
+        return "with_system" if enabled[_logical_driver_id(e.logical_vehicle_id)] else "without_system"
+    return {
+        "by_group": {g: _group_stats([r for r in rows if r["group"] == g]) for g in ("A_direct", "A_to_B", "A_return", "B_initial")},
+        "by_system": {n: _group_stats([r for r in rows if r["comm_enabled"] is v]) for n, v in (("with_system", True), ("without_system", False))},
+        "by_car_dependent": {n: _group_stats([r for r in rows if r["car_dependent"] is v]) for n, v in (("yes", True), ("no", False))},
+        "all": _group_stats(rows),
+        "insertion_wait": {"mean_s": float(np.mean(waits)) if waits else None, "max_s": max(waits, default=None),
+                           "over_60s": sum(w > 60.0 for w in waits), "never_departed": len(rows) - len(waits)},
+        "congestion_reentry": {
+            "encountered_drivers": sum(r["congestion_encounters"] > 0 for r in rows),
+            "drivers": len(REENTRIES), "count": sum(map(len, REENTRIES.values())),
+            "outside_mean_s": float(np.mean([sum(x) for x in REENTRIES.values()])) if REENTRIES else None,
+            "outside_max_s": max((sum(x) for x in REENTRIES.values()), default=None)},
+        "route_changes_per_driver": {("3+" if k == 3 else str(k)): counts[k] for k in range(4)},
+        "route_change_interval_s": {"n": len(intervals), "min": min(intervals, default=None),
+                                    "mean": float(np.mean(intervals)) if intervals else None},
+        "route_changes_by_system": dict(Counter(system(e) for e in done)),
+        "route_changes_by_selection": dict(Counter(e.selection for e in done)),
+        "route_changes_by_direction": dict(Counter(f"{e.target_before}->{e.target_shelter_id}" for e in done)),
+        "rc_rejected_total": _count_and_drivers(("all", e.logical_vehicle_id) for e in rejected).get("all", {"count": 0, "drivers": 0}),
+        "rc_rejected_by_edge": _count_and_drivers((e.from_edge_id, e.logical_vehicle_id) for e in rejected),
+        "rc_rejected_by_reason": _count_and_drivers((e.failure_reason, e.logical_vehicle_id) for e in rejected),
+        "uturn_blocked": _count_and_drivers((f"{r['reason']}/{r['blocked_by']}", r["driver_id"]) for r in UTURN_BLOCK_ROWS),
+        "uturn_wait": {"drivers": len(UTURN_WAIT_TIME), "total_s": sum(UTURN_WAIT_TIME.values()),
+                       "max_s": max(UTURN_WAIT_TIME.values(), default=0.0), "still_waiting": len(UTURN_WAITING)},
+        "left_car_at_full_shelter": {how: {
+            "drivers": sum(r["how"] == how for r in FORCED_DISMOUNT_ROWS),
+            "walk_mean_m": float(np.mean(w)) if (w := [r["walking_distance"] for r in FORCED_DISMOUNT_ROWS if r["how"] == how]) else None}
+            for how in ("uturn_blocked", "at_entrance")},
+        "wrong_way_start_blocked_by_oncoming": {"count": len(WW_START_BLOCKED), "drivers": len({d for d, _, _ in WW_START_BLOCKED})},
+        "head_on_encounters": HEAD_ON_PAIRS,
+        "car_dependent_drivers": len(CAR_DEPENDENT),
+        "section_congestion": _sections.congestion_periods(
+            SECTION_ROWS, **{k: section_cfg[k] for k in ("speed_threshold", "min_vehicles", "min_duration_s")}),
+    }
+
+
+def write_v5_outputs(run_dir: Path, initial_agents, equipment_draws) -> None:
+    write_rows(run_dir / "drivers.csv", driver_rows(initial_agents, equipment_draws))
+    write_rows(run_dir / "section_timeseries.csv", SECTION_ROWS)
+    write_rows(run_dir / "uturn_blocked.csv", UTURN_BLOCK_ROWS)
+    write_rows(run_dir / "left_car_at_full_shelter.csv", FORCED_DISMOUNT_ROWS)

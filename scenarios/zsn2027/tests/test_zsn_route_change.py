@@ -296,7 +296,7 @@ def test_b6_b7_head_on(monkeypatch, position, angle, expected):
 def test_b8_b9_values(base_config_path):
     from zsn2027sim.config import load_config
     cfg = load_config(base_config_path)
-    assert cfg["slope_control"]["v_free"] == 6.0 and cfg["slope_control"]["v_min"] == 2.0
+    assert cfg["slope_control"]["v_free"] == 6.0 and cfg["slope_control"]["v_min"] == 2.5   # v5 6.3 節
     assert cfg["communication"]["shelter_full_threshold"] == 1.0
     assert cfg["behavior"]["wrong_way_slow_speed"] == 2.0
     assert cfg["route_evaluation"]["travel_time_offset"] == 0.0

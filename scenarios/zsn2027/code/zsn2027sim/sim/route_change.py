@@ -49,6 +49,8 @@ class RouteChangeEvent:
     success: bool
     failure_reason: str | None = None
     time_gain: float | None = None
+    target_before: str = ""          # v5: 変更前の避難地
+    selection: str = ""              # v5: 決意による変更の選び方（table / nearest）
 
 
 def _safe_get_route(vehID: str) -> tuple:
@@ -60,7 +62,8 @@ def _safe_get_route(vehID: str) -> tuple:
 
 class RouteChangeManager:
     def __init__(self, *, shelter_by_entrance_edge: dict, agent_by_vehID_dict: dict,
-                 vehInfo_by_vehID_dict: dict, agent_list: list, vehInfo_list: list):
+                 vehInfo_by_vehID_dict: dict, agent_list: list, vehInfo_list: list,
+                 max_motivated_changes: int = 1):
         self.shelter_by_entrance_edge = dict(shelter_by_entrance_edge)
         self.agent_by_vehID_dict = agent_by_vehID_dict
         self.vehInfo_by_vehID_dict = vehInfo_by_vehID_dict
@@ -69,11 +72,17 @@ class RouteChangeManager:
         self.events: list[RouteChangeEvent] = []
         self.logical_vehicle_id_by_sumo_vehicle_id: dict[str, str] = {}
         self.motivated_changed_logical_ids: set[str] = set()
+        self.max_motivated_changes = int(max_motivated_changes)   # 0 = 上限なし（SPEC v5 2.1 節）
+        self.motivated_change_count: dict[str, int] = {}
         self.new_vehicle_count = 0
 
     # ---------------- identities ----------------
     def logical_id(self, sumo_vehicle_id: str) -> str:
         return self.logical_vehicle_id_by_sumo_vehicle_id.setdefault(sumo_vehicle_id, sumo_vehicle_id)
+
+    def motivated_limit_reached(self, logical_vehicle_id: str) -> bool:
+        limit = self.max_motivated_changes
+        return limit > 0 and self.motivated_change_count.get(logical_vehicle_id, 0) >= limit
 
     def already_changed_by_motivation(self, logical_vehicle_id: str) -> bool:
         return logical_vehicle_id in self.motivated_changed_logical_ids
@@ -86,12 +95,14 @@ class RouteChangeManager:
                      sumo_vehicle_id_after: str | None, agent, decision_time: float,
                      execution_time: float, reason: RouteChangeReason, from_edge_id: str,
                      target_shelter_id: str, route_before: tuple, route_after: tuple,
-                     change_type: RouteChangeType, time_gain: float | None = None) -> RouteChangeEvent:
+                     change_type: RouteChangeType, time_gain: float | None = None,
+                     target_before: str = "", selection: str = "") -> RouteChangeEvent:
         """経路変更が実際に成功した後だけ、状態・イベントを更新する（A4: 新しい Agent にも設定）。"""
         if reason == "motivation":
-            if logical_vehicle_id in self.motivated_changed_logical_ids:
-                raise AssertionError(f"duplicate motivated route change: {logical_vehicle_id}")
+            if self.motivated_limit_reached(logical_vehicle_id):
+                raise AssertionError(f"too many motivated route changes: {logical_vehicle_id}")
             self.motivated_changed_logical_ids.add(logical_vehicle_id)
+            self.motivated_change_count[logical_vehicle_id] = self.motivated_change_count.get(logical_vehicle_id, 0) + 1
 
         agents = [agent]
         if sumo_vehicle_id_after:
@@ -121,6 +132,8 @@ class RouteChangeManager:
             route_after=tuple(route_after),
             success=True,
             time_gain=time_gain,
+            target_before=target_before,
+            selection=selection,
         )
         self.events.append(event)
         return event
@@ -128,7 +141,8 @@ class RouteChangeManager:
     def mark_failure(self, *, logical_vehicle_id: str, sumo_vehicle_id: str, decision_time: float,
                      reason: RouteChangeReason, from_edge_id: str, target_shelter_id: str,
                      route_before: tuple, failure_reason: str, change_type: RouteChangeType = "route_change",
-                     time_gain: float | None = None) -> RouteChangeEvent:
+                     time_gain: float | None = None, target_before: str = "",
+                     selection: str = "") -> RouteChangeEvent:
         """失敗はイベントとして残すが、変更済みフラグ・成功数は更新しない（B19）。"""
         event = RouteChangeEvent(
             event_id=self._new_event_id(logical_vehicle_id, False),
@@ -146,6 +160,8 @@ class RouteChangeManager:
             success=False,
             failure_reason=failure_reason,
             time_gain=time_gain,
+            target_before=target_before,
+            selection=selection,
         )
         self.events.append(event)
         return event
@@ -170,7 +186,9 @@ class RouteChangeManager:
         ok = [e for e in self.events if e.success]
         motivated = {e.logical_vehicle_id for e in ok if e.reason == "motivation"}
         assert motivated == self.motivated_changed_logical_ids
-        assert sum(1 for e in ok if e.reason == "motivation") == len(motivated)  # 1 台 1 回
+        assert sum(1 for e in ok if e.reason == "motivation") == sum(self.motivated_change_count.values())
+        if self.max_motivated_changes > 0:
+            assert all(n <= self.max_motivated_changes for n in self.motivated_change_count.values())
 
     def event_rows(self) -> list[dict]:
         rows = []

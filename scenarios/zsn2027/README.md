@@ -5,6 +5,7 @@ ZSN2027 の結果を計算し直すための自己完結した実装。元の `e
 
 - 出所と copy 元 commit: [CODE_ORIGIN.md](CODE_ORIGIN.md)
 - DICOMO2026 からの変更点（原稿に書くもの）: [CHANGES_FROM_DICOMO2026.md](CHANGES_FROM_DICOMO2026.md)
+- 今の仕様（v5）: [SPEC_v5_penetration.md](SPEC_v5_penetration.md)。v5 より前の動作は `configs/base_20270101-1400_v5keys.toml`
 - Phase 0 の再確認の記録: [phase0/PHASE0_REPORT.md](phase0/PHASE0_REPORT.md)
 
 ## 構成
@@ -15,7 +16,7 @@ code/zsn2027sim/        evacsim から copy して直した package ＋ config /
 configs/base.toml       全 parameter（未知の key はエラー）
 data/                   地図・需要（dicomo2026 の地図と、逆走用の車線を整えた地図 v2 = 既定。需要 file は commit b527323 の内容）
 data/net_v2/            地図 v2 の変更点（tools/build_net_v2.sh で作り直せる）
-experiments/            計算機での実験定義（main.toml = 本実験 2,100 run、smoke.toml = 動作確認 12 run）
+experiments/            計算機での実験定義（v5: pilot_demand_v5 150 run、main_v5 1,300 run、heatmap_v5 7,350 run、sensitivity_v5 1,500 run。smoke.toml = 動作確認 12 run。main.toml などは v5 より前の定義）
 tests/                  回帰 test（pytest）
 tools/                  再現性の確認など
 results/                出力（既定: results/<run.name>/seed_<seed>/）

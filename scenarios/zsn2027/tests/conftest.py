@@ -30,6 +30,7 @@ if _tools not in sys.path:
     sys.path.append(_tools)
 
 BASE_CONFIG = ZSN_DIR / "configs" / "base.toml"
+LEGACY_CONFIG = ZSN_DIR / "configs" / "base_20270101-1400_v5keys.toml"   # 20270101-1400 と同じ動作
 
 slow = pytest.mark.skipif(os.environ.get("ZSN_SKIP_SLOW") == "1", reason="ZSN_SKIP_SLOW=1")
 

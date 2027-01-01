@@ -102,18 +102,50 @@ def motivations(base: float, info: Mapping[str, float], majority: Mapping[str, f
     return {a: base + info[a] + majority[a] for a in ACTIONS}
 
 
+class CrossingTracker:
+    """閾値を超えた時刻 T_a（SPEC v5 2.1 節、behavior.action_selection = "first_crossing"）。
+
+    前回の判断では S_a <= θ_a、今回は S_a > θ_a なら、2 点を直線で結んで超えた時刻を求める。
+    前回の判断がなければ今回の時刻。S_a が θ_a 以下に戻ったら忘れる。超えたままなら最初に超えた時刻を保つ
+    （棄却された行動は、次の判断でも最初に超えた時刻の順で試す）。
+    """
+
+    def __init__(self) -> None:
+        self._previous: Optional[tuple[float, dict]] = None
+        self.crossed: dict[str, float] = {}
+
+    def update(self, now: float, motivation: Mapping[str, float], theta: Mapping[str, float]) -> dict[str, float]:
+        for a in ACTIONS:
+            if not motivation[a] > theta[a]:
+                self.crossed.pop(a, None)
+                continue
+            if a in self.crossed:
+                continue
+            crossing = float(now)
+            if self._previous is not None:
+                t0, before = self._previous
+                if before[a] <= theta[a]:
+                    crossing = t0 + (theta[a] - before[a]) / (motivation[a] - before[a]) * (now - t0)
+            self.crossed[a] = crossing
+        self._previous = (float(now), dict(motivation))
+        return dict(self.crossed)
+
+
 def choose_and_execute(motivation: Mapping[str, float], theta: Mapping[str, float],
-                       available: Iterable[str], execute: Callable[[str], tuple[bool, str]]) -> Decision:
+                       available: Iterable[str], execute: Callable[[str], tuple[bool, str]],
+                       crossing_time: Optional[Mapping[str, float]] = None) -> Decision:
     """A8: try the actions whose S exceeds θ in ascending order of the driver's θ.
 
     `available` excludes actions the driver can no longer take (e.g. rc already done by motivation).
     `execute(a)` returns (executed?, reason). An infeasible action is rejected and the next one is tried;
     an exception in one action does not skip the remaining actions (the caller turns it into a rejection).
     Ties in θ are broken by the fixed order rc, ww, va.
+    crossing_time (SPEC v5 2.1): if given, the action that crossed its θ first is tried first; ties by θ.
     """
     decision = Decision(motivation=dict(motivation))
     candidates = [a for a in ACTIONS if a in set(available) and motivation[a] > theta[a]]
-    decision.exceeded = sorted(candidates, key=lambda a: (theta[a], ACTIONS.index(a)))
+    decision.exceeded = sorted(candidates, key=lambda a: (
+        crossing_time[a] if crossing_time is not None else 0.0, theta[a], ACTIONS.index(a)))
     for action in decision.exceeded:
         ok, reason = execute(action)
         if ok:

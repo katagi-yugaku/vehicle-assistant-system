@@ -34,6 +34,7 @@ SCHEMA: dict[str, Any] = {
         "active_rate": NUM,
         "v2v_capable_rate": NUM,
         "communication_mode": str,
+        "car_dependent_rate": NUM,
     },
     "simulation": {
         "end_time": NUM,
@@ -66,6 +67,7 @@ SCHEMA: dict[str, Any] = {
         "tsunami_prefer_newer": bool,
         "route_table_per_shelter": bool,
         "direct_sighting_requires_comm": bool,
+        "full_motivation_current_target_only": bool,
     },
     "route_evaluation": {
         "free_flow_speed": NUM,
@@ -92,6 +94,9 @@ SCHEMA: dict[str, Any] = {
         "route_change_prohibited_edges": list,
         "jam_gain_threshold_s": NUM,
         "exclude_known_full_shelters": bool,
+        "nearest_fallback_without_table": bool,
+        "forced_uturn_marks_full": bool,
+        "require_positive_gain": bool,
     },
     "tsunami": {"sign_edge": str, "sign_start_time": NUM, "sign_end_time": NUM},
     "driver": {"visibility_distance": NUM},
@@ -111,6 +116,12 @@ SCHEMA: dict[str, Any] = {
     "behavior_model": {"majority_count_cap": int, "use_majority_m_min": bool, "majority_m_min": NUM},
     "behavior": {
         "reset_after_action": bool,
+        "action_selection": str,
+        "max_route_changes": int,
+        "uturn_blocked_by_wrong_way": bool,
+        "uturn_clear_distance": NUM,
+        "wrong_way_start_clear_distance": NUM,
+        "route_change_while_wrong_way": bool,
         "full_shelter_check_edges": list,
         "full_shelter_check_threshold": NUM,
         "full_shelter_check_distance": NUM,
@@ -137,12 +148,26 @@ SCHEMA: dict[str, Any] = {
         "v_free": NUM, "v_min": NUM, "gap_min": NUM, "tau": NUM, "alpha": NUM,
         "slow_time": NUM, "density_radius": NUM, "density_normalizer": NUM,
         "density_coeff_k": NUM, "density_coeff_inflection": NUM, "density_coeff_min": NUM,
+        "shelters": list,
     },
     "congestion_detection": {
         "leader_search_dist": NUM,
         "leader_gap_threshold": NUM,
         "density_threshold": NUM,
         "front_vehicle_threshold": int,
+        "mode": str,
+        "window_s": NUM,
+        "enter_speed": NUM,
+        "exit_speed": NUM,
+        "ahead_distance": NUM,
+        "min_vehicles_ahead": int,
+    },
+    "section_congestion": {
+        "interval_s": NUM,
+        "speed_threshold": NUM,
+        "min_vehicles": int,
+        "min_duration_s": NUM,
+        "sections": ("map", list),
     },
 }
 
@@ -183,7 +208,7 @@ def _check(value: Any, spec: Any, path: str) -> None:
 
 def _semantic_checks(cfg: dict) -> None:
     cond = cfg["condition"]
-    for key in ("active_rate", "v2v_capable_rate"):
+    for key in ("active_rate", "v2v_capable_rate", "car_dependent_rate"):
         if not 0.0 <= float(cond[key]) <= 1.0:
             raise ConfigError(f"condition.{key} must be in [0, 1]")
     if cond["communication_mode"] not in COMMUNICATION_MODES:
@@ -217,6 +242,24 @@ def _semantic_checks(cfg: dict) -> None:
     unknown_attrs = set(cfg["attributes_truncation"]["applies_to"]) - set(_ATTR_SET)
     if unknown_attrs:
         raise ConfigError(f"attributes_truncation.applies_to: unknown attributes {sorted(unknown_attrs)}")
+    behavior = cfg["behavior"]
+    if behavior["action_selection"] not in ("theta_order", "first_crossing"):
+        raise ConfigError("behavior.action_selection must be theta_order or first_crossing")
+    if behavior["max_route_changes"] < 0:
+        raise ConfigError("behavior.max_route_changes must be >= 0 (0 = no limit)")
+    if behavior["uturn_clear_distance"] < 0 or behavior["wrong_way_start_clear_distance"] < 0:
+        raise ConfigError("behavior.uturn_clear_distance / wrong_way_start_clear_distance must be >= 0")
+    jam = cfg["congestion_detection"]
+    if jam["mode"] not in ("instant", "window"):
+        raise ConfigError("congestion_detection.mode must be instant or window")
+    if jam["mode"] == "window" and not (jam["window_s"] > 0 and jam["enter_speed"] <= jam["exit_speed"]):
+        raise ConfigError("congestion_detection: window_s > 0 and enter_speed <= exit_speed are required")
+    unknown_shelters = set(cfg["slope_control"]["shelters"]) - set(cfg["shelters"])
+    if unknown_shelters:
+        raise ConfigError(f"slope_control.shelters: unknown shelters {sorted(unknown_shelters)}")
+    # B(t) の表が終了時刻より短いと、表の最後の値で頭打ちになる（SPEC v5 6.1 節）
+    if cfg["motivation"]["base"]["table_max_time"] < cfg["simulation"]["end_time"]:
+        raise ConfigError("motivation.base.table_max_time must be >= simulation.end_time")
     if cfg["simulation"]["end_time"] <= 0:
         raise ConfigError("simulation.end_time must be positive")
 

@@ -135,3 +135,8 @@ JIP の地図に固有の flag（`tcur_speed_since_x`、`fix_origin_edge` の分
 - `runner.py`: 運転者ごとの記録（`vehicles.csv`）、渋滞継続時間の集計（A14）、連続停止の監視（`monitor_stopped_vehicles`）、
   衝突の件数、情報伝達の指標（`record_information_metrics`）。SUMO に `--collision.action` を渡す。teleport は config で無効（-1）。
 - 新規 tools: `aggregate.py`（集計）、`verify_runs.py`（検証）、`run_batch.py`（並列実行、Docker 対応）。
+
+## v5（2027-01-02）で足した file
+
+`sim/jam_state.py`・`sim/nearest_shelter.py`・`sim/road_scan.py`・`sim/sections.py` は ZSN2027 で新しく書いた（copy 元なし）。
+jip_rev から移植した 6 file（`sim/routing.py`・`agents/VehicleInfo.py` など）は変えていない。区間の渋滞は、JIP の `tools/congestion_periods.py` が手元になかったため、SPEC v5 6.2 節の文章の定義から書いた。

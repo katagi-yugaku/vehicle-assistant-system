@@ -11,6 +11,7 @@ does not shift the random numbers used elsewhere:
 - ``demand``          : destination choice of the generated vehicles.
 - ``departure``       : departure times when demand.departure_process = "poisson" (2026-12-30).
                         Seeds are derived from the stream name, so adding this stream does not change the others.
+- ``car_dependent``   : one U(0,1) per driver. Cannot evacuate without a car iff u_i < rate (nested; SPEC v5 6.6).
 - ``sumo``            : integer passed to SUMO ``--seed``.
 
 Python's ``random`` and NumPy's global state are not used by the simulation code.
@@ -22,7 +23,7 @@ import hashlib
 
 import numpy as np
 
-STREAM_NAMES = ("attribute_type", "attribute_value", "equipment", "demand", "sumo", "departure")
+STREAM_NAMES = ("attribute_type", "attribute_value", "equipment", "demand", "sumo", "departure", "car_dependent")
 _NAMESPACE = "zsn2027"
 
 

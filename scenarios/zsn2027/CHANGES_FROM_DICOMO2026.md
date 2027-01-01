@@ -160,3 +160,34 @@ Phase 3 の時点で、行動モデル（A1、A6〜A8、A17、B17、B18、B20、
 | `.gitignore` | `results/`・`runs/` を git に入れない |
 
 コードの変更: `provenance.py`（`ZSN_FROZEN=1` のとき、凍結した commit を環境変数から記録）、`run_zsn2027.py`（`SUMO_HOME` がなければ、PATH の sumo の場所から探す）。
+
+## v5（2027-01-02）: 浸透率を主軸にし、システムなしの運転者も避難エリアを変更する
+
+仕様は `SPEC_v5_penetration.md`（節の番号は仕様のもの）。「戻す値」にすると 20270101-1400 と同じ動作になる（none・V2V・DTN × 信号あり・なし × seed 101〜103 の 18 run で vehicles.csv が一致）。
+
+| 節 | 変更 | key（v5 の値 → 戻す値） | 実装 |
+|---|---|---|---|
+| 1 | 強制 U ターンをした運転者は、その避難地を満杯と知っている（通信では伝えない） | `route_evaluation.forced_uturn_marks_full`（true → false） | `runner.py`、`agents/Agent.py` |
+| 2 | 別の避難地の表がなければ、道のりが最も近い避難地へ変更する。満杯と知っている避難地は除く | `route_evaluation.nearest_fallback_without_table`（true → false） | `sim/nearest_shelter.py` |
+| 2 | 表で比べて、今の経路より短縮できる場合だけ変更する（著者が確定 2027-01-02） | `route_evaluation.require_positive_gain`（true → false） | `runner.py` |
+| 2.1 | 最も早く閾値を超えた行動を選ぶ（判断の間は直線で補間） | `behavior.action_selection`（"first_crossing" → "theta_order"） | `core/behavior_model.py` |
+| 2.1 | 行動の後に B(t) と情報の経過時間を 0 に戻す。知識は残す | `behavior.reset_after_action`（true → false） | `runner.py` |
+| 2.1 | 決意による経路変更の上限なし | `behavior.max_route_changes`（0 → 1） | `sim/route_change.py` |
+| 3 | 全員を 1 つの分布にする | `condition.active_rate`（1.0）、`[attributes.active]` | `configs/base.toml` |
+| 4 | 所要時間の主な指標は出発予定から。グループ別・システムの有無別の集計 | — | `drivers.csv`、summary.json の `v5`、`tools/aggregate.py` |
+| 6.1・6.3 | 600 台、A 200・B 1,600、信号なしを基準、終了 7,200 s、減速は A だけで下限 2.5 m/s | `slope_control.shelters`（["ShelterA_1"] → 両方）ほか | `configs/base.toml` |
+| 6.2 | 渋滞は直近 90 s の平均速度と前方 100 m の台数で決める | `congestion_detection.mode`（"window" → "instant"）、`window_s` ほか | `sim/jam_state.py`、`sim/road_scan.py` |
+| 6.2 | 区間別の台数・平均速度と渋滞の期間（図のため） | `[section_congestion]`（`interval_s = 0` で記録しない） | `sim/sections.py`、`section_timeseries.csv` |
+| 6.4 | I(t) の満杯の分は、今の目的地が満杯のときだけ | `information.full_motivation_current_target_only`（true → false） | `runner.py` |
+| 6.6 | 車でないと避難できない人（乗り捨てと逆走を選ばない） | `condition.car_dependent_rate`（0.0） | `seeds.py` の stream `car_dependent` |
+| 6.7 | 逆走車両が対向車線をふさぐ間は U ターンできない。走行中なら待ち、置かれた車ならその場で降りる（車でないと避難できない人は入口まで進んで降りる） | `behavior.uturn_blocked_by_wrong_way`（true → false）、`uturn_clear_distance` | `runner.py`、`uturn_blocked.csv`、`left_car_at_full_shelter.csv` |
+| 6.7 | 前方 50 m に対向車がいれば逆走を始めない。逆走中は経路変更を選ばない | `behavior.wrong_way_start_clear_distance`（50 → 0）、`route_change_while_wrong_way`（false → true） | `runner.py` |
+
+仕様に書かれていない点の解釈（著者が確定 2027-01-02）:
+- 行動の後は直近 90 s の速度の記録も消す。そのため行動から 90 s は渋滞と判定しない
+- 行動せずに渋滞を抜けただけなら、B(t) は戻さない（今までどおり）。渋滞の外にいた時間も B(t) に入ることを論文に書く。抜けてまた入った人数と外にいた時間を `drivers.csv`・summary.json の `v5.congestion_reentry` に出す
+- 止まりきれない位置で対向車線がふさがっていた車は、その場で降りた扱いにする（満杯の避難地には入れない）
+- 強制 U ターンの後は逆走の印を消す
+- 乗り捨てられて 60 s 車線をふさぐ逆走車両も「置かれた車」と数える
+
+確認用の道具: `tools/trace_motivation.py`（S_a(t) の時系列と、順序・リセットの検査）、`tools/probe_wrong_way_block.py`（逆走の列を人工的に作る）。test は `tests/test_zsn_v5.py`。

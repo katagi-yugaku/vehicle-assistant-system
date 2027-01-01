@@ -1,0 +1,267 @@
+# ZSN2027: 20270101-1400 の設定に、v5 の新しい key を「今までの動作」の値で足したもの（SPEC v5 4 節の確認 1）。
+#   元の base_20270101-1400.toml（変えない）は、key が足りないので v5 のコードでは読めない。
+# ZSN2027 基準設定（Phase 1・Phase 3）
+#
+# 方針:
+#   - DICOMO2026 の runner・evacsim にあった直書きの値もここへ移した（B23）。
+#   - Phase 1 で直した項目（A15, B1–B5, B22–B24）は論文・判断事項の値にした。
+#   - Phase 2 以降で直す項目は、まだ DICOMO2026 の実装の値のまま。該当行に「→ Phase N」と書いた。
+#   - 未知のキーはエラーになる（zsn2027sim/config.py の SCHEMA）。
+# 条件の切り替えは `--set condition.active_rate=0.9` のように上書きする。
+
+[run]
+name = "zsn2027_base"
+
+[condition]
+active_rate = 0.5            # R: 積極的な運転者の割合（DICOMO2026 の early_rate）
+v2v_capable_rate = 1.0       # システム有 = 1.0、無 = 0.0
+communication_mode = "v2v_dtn"   # none / v2v_only / v2v_dtn（Phase 3。jip_rev の round 通信）
+
+car_dependent_rate = 0.0     # 車でないと避難できない人の割合（乗り捨てと逆走を選ばない。経路変更は選ぶ）。感度で 0.1〜0.3（SPEC v5 6.6 節）
+
+[simulation]
+end_time = 3500.0            # B5（DICOMO2026 実装は 4500）
+step_length = 1.0
+time_to_teleport = -1.0      # C2・D8: 渋滞による teleport を無効（DICOMO2026 実装は 1000 s）
+collision_action = "teleport"  # 衝突したときの SUMO の扱い（SUMO の既定）。件数は summary の collisions
+tls_all_off = false            # 信号を止める（SUMO の --tls.all-off。2026-12-30: 信号あり・なしの両方を回す）
+stuck_report_threshold = 300.0 # D8: 連続停止がこの秒数を超えた運転者を報告する（デッドロックの監視）
+decision_interval = 10.0     # T_step
+congestion_threshold_speed = 2.0   # 渋滞判定の速度 [m/s]（runner の THRESHOLD_SPEED）
+
+[network]
+sumocfg = "ishinomaki_two_shelter_v2_jiptls.sumocfg"   # 地図 v2（2026-12-28、逆走用の車線を整えた）＋ JIP 方式の信号（2026-12-30、tools/make_jip_tls_net.py）
+start_end_file = "start_end_edgeIDs_ishinomaki_two_shelter.json"   # A15: commit b527323 の内容
+
+[demand]
+num_vehicles = 400
+vehicle_interval = 5.0       # B4（DICOMO2026 実装は 5.0 → 4.0 s に漸減）。poisson では出発間隔の平均
+# 出発の仕方（2026-12-30 決定: ランダムな流入）。出発地ごとに独立。
+#   "poisson"        : 出発間隔が平均 vehicle_interval の指数分布（Poisson 到着）。乱数は departure の stream
+#   "fixed_interval" : 0 s から vehicle_interval ごとに等間隔（これまでの実装）
+departure_process = "poisson"
+
+[demand.vehicles_by_start_edge]
+"-E1" = 200
+"E1" = 200
+
+[demand.destination_probabilities]   # start_end_file の到着 edge の順（E2, E3）
+"-E1" = [1.0, 0.0]
+"E1" = [0.0, 1.0]
+
+[vehicle_type]               # B2・B3（表2）
+id = "zsn_car"
+length = 4.47
+width = 1.795
+min_gap = 2.5
+max_speed = 9.0
+accel = 2.9
+decel = 7.5
+wrong_way_id = "zsn_car_ww"      # 地図 v2（2026-12-28、案 A）: 逆走を決めた車両の車種。性能は上と同じで、vClass だけが違う
+wrong_way_vclass = "custom1"     # lane 2（逆走用の車線）はこの vClass だけが通れる（data/net_v2/wrong_way_lane.edg.xml）
+
+[signals]                    # 2026-12-30: JIP 改訂版の方式（分岐・合流点の 4 か所だけ、2 現示）。信号なしは simulation.tls_all_off
+program_id = "jip"
+green_s = 35.0
+yellow_s = 8.0
+tls_ids = ["8261929251", "1203996219", "1203997790", "cluster_1203887591_8634522170"]   # X1・Y1・X2・Y2
+
+[pedestrian_type]            # 表2 の徒歩速度（DICOMO2026 実装は SUMO 既定の歩行者）
+id = "zsn_ped"
+speed = 1.38
+
+[shelters.ShelterA_1]
+capacity = 100
+arrival_edge = "E2"
+
+[shelters.ShelterB_1]
+capacity = 300
+arrival_edge = "E3"
+
+[communication]
+range = 200.0
+interval = 10.0
+shelter_full_threshold = 1.0     # B9（DICOMO2026 実装は 0.98）
+
+[information]                    # Phase 3
+tsunami_prefer_newer = true      # D11・A12: 新しい視認時刻を優先（jip_rev は早い時刻を優先）
+route_table_per_shelter = true   # D16: 経路平均の表は避難地ごとのレコード（jip_rev は 1 件）
+full_motivation_current_target_only = false   # v5 6.4 節: I(t) の満杯の分は、今の目的地が満杯のときだけ（false = 一度得たら残る）
+direct_sighting_requires_comm = false  # D14（N1）: 自分で見た津波は通信の有無によらず取得する（DICOMO2026 実装は通信可の車両だけ）
+
+[route_evaluation]               # Phase 3: jip_rev（E7h_v3f）の設定 ＋ dicomo2026 の地図の値
+free_flow_speed = 9.0            # 見積もりの自由流速度 = 最大速度（DICOMO2026 実装は 11.0）
+tcur_speed_mode = "own_recent"   # D10: T_cur は自車の直近 N 秒の平均速度
+tcur_speed_window_s = 60.0
+tcur_speed_min_history_s = 10.0
+tcur_speed_since_signal = true   # 窓を最後に信号を通過した時刻以降に限る（E7h_v3f と同じ）
+tcur_signal_wait = "off"         # E7h_v3f（2 経路）と同じ
+tcur_min_speed = 0.12            # D10
+alternative_from_table = true    # 代替経路の時間 = 交差点まで（自由流）＋ その先は表の平均を距離で按分
+require_table_for_candidates = true   # D10: 表に値がある経路だけを候補にする（Q1 で確定 2026-12-27）
+uturn_require_opposite_edge = true    # 反対方向の edge がない道路では U ターンしない
+route_info_ttl_s = 300.0         # D10: 経路情報の有効期限
+avg_window_s = 300.0             # D10: 経路平均の時間窓
+avg_window_min_samples = 3
+travel_time_offset = 0.0         # A10（DICOMO2026 実装は 100 s を差し引いていた）
+fix_forward_target_update = true # A3: 前方の経路変更の後に目的地を更新する
+origin_edges = ["-E1", "E1"]     # 表の経路として使う経路の出発 edge（jip_rev は "E0"）
+initial_common_prefix = []       # jip_rev は ["E0", "E1", "E20"]（分岐前の区間。dicomo2026 には該当しない）
+route_family_markers = {}        # 空 = 全経路を 1 つの family とする（jip_rev は 2 つの corridor）
+allow_same_destination_candidates = true   # D17: 同じ避難地への別経路も候補にする（前方の経路変更）
+allow_same_destination_uturn = false       # D17 の補足: 同じ避難地への U ターンは候補にしない（要確認: 報告参照）
+uturn_allowed_edges = ["E106", "E105", "E104", "E130", "E129", "E128"]   # U ターンを候補にする道路（DICOMO2026 と同じ）
+route_change_prohibited_edges = ["E2", "E3"]   # D19
+jam_gain_threshold_s = 0.0       # D4: 混雑情報を「取得した」とみなす短縮時間 [s]
+nearest_fallback_without_table = false   # v5 2 節: どの避難地の表もないとき、道のりが最も近い避難地へ変更する（false = 候補なし）
+forced_uturn_marks_full = false         # v5 1 節の 6: 強制 U ターンをした運転者は、その避難地を満杯と知っている（通信では伝えない）
+require_positive_gain = false           # v5 2 節の 2: 表で比べて今の経路より早くなければ変更しない（false = 遅くても変更する。要確認）
+exclude_known_full_shelters = true   # 2027-01-01 決定: 運転者が満杯と知っている避難地は候補にしない（false = それまでの動作）
+
+[tsunami]
+sign_edge = "E100"
+sign_start_time = 600.0
+sign_end_time = 800.0
+
+[driver]
+visibility_distance = 50.0       # 同調性バイアスの観測半径（DICOMO2026 実装は 50 を直書き）
+
+[motivation.base]                # 式2・3
+b_min = 0.0
+b_max = 5000.0
+k1 = 0.011
+k2 = 0.032
+t1 = 733.0                       # D12 再調整（2027-01-01 承認）: DICOMO2026 の 310 を、信号あり・行動なしの run の
+t2 = 828.0                       #   渋滞→到着の平均の比（1,017.2 / 430 = 2.366）で伸ばした。旧値 310・350。phase4/CALIBRATION_PROPOSAL_v3.md
+table_max_time = 3500            # B(t) の表の長さ [s]（2027-01-01: 900 → 3500。t1・t2 = 733・828 では 899 s で 4,420 に頭打ちだった。phase4/CALIBRATION_PROPOSAL_v4.md）
+
+[motivation.info]                # 式5
+table_max_time = 900
+
+[motivation.info.rho]
+tsu = 0.08
+jam = 0.02
+full = 0.05
+
+[motivation.info.delta]
+tsu = 20.0
+jam = 60.0
+full = 30.0
+
+# 運転者属性 N(mean, sd²)。判断事項 D1 の値（B22）。A1: U・D も N(mean, sd²)（Phase 2）。
+[attributes.active]
+theta_rc = { mean = 4500.0, sd = 350.0 }
+theta_va = { mean = 5450.0, sd = 400.0 }   # D12 再調整 v4（2027-01-01）: 旧値 5000 に +450（表 3,500 s。phase4/CALIBRATION_PROPOSAL_v4.md）
+theta_ww = { mean = 5500.0, sd = 400.0 }
+w_tsu    = { mean = 650.0,  sd = 150.0 }
+w_jam    = { mean = 600.0,  sd = 130.0 }
+w_full   = { mean = 650.0,  sd = 150.0 }
+U        = { mean = 700.0,  sd = 150.0 }
+D        = { mean = 300.0,  sd = 120.0 }
+
+[attributes.cautious]
+theta_rc = { mean = 5200.0, sd = 840.0 }
+theta_va = { mean = 5950.0, sd = 400.0 }   # D12 再調整 v4（2027-01-01）: 旧値 5500 に +450
+theta_ww = { mean = 6000.0, sd = 450.0 }
+w_tsu    = { mean = 350.0,  sd = 100.0 }
+w_jam    = { mean = 300.0,  sd = 90.0 }
+w_full   = { mean = 350.0,  sd = 100.0 }
+U        = { mean = 700.0,  sd = 150.0 }
+D        = { mean = 300.0,  sd = 120.0 }
+
+[attributes_truncation]          # D2: 0 で切断した正規分布にする属性（θ は切断しない）
+lower = 0.0
+applies_to = ["U", "D", "w_tsu", "w_jam", "w_full"]
+
+[behavior_model]                 # 式6
+majority_count_cap = 5           # n_{i,a} の上限
+use_majority_m_min = false       # D3: M_min を使わない（−D_i をそのまま）
+majority_m_min = 0.0             # use_majority_m_min = true のときだけ使う
+
+[behavior]
+reset_after_action = false       # C1・D5: 行動後のリセットは論文にないので OFF（true で比較できる）
+action_selection = "theta_order"  # v5 2.1 節: 最も早く閾値を超えた行動（"theta_order" = θ の小さい順）
+max_route_changes = 1            # v5 2.1 節: 決意による経路変更の上限。0 = なし、1 = 1 台 1 回（強制 U ターンの後も決意の変更をしない）
+uturn_blocked_by_wrong_way = false     # v5 6.7 節: 逆走車両が対向車線をふさいでいる間は U ターンできない
+uturn_clear_distance = 50.0           #   U ターン後に進む方向で、逆走車両がいてはいけない距離 [m]（真横は車長 + 最小車間）
+wrong_way_start_clear_distance = 0.0   # v5 6.7 節: 前方のこの距離に対向車がいれば逆走を始められない [m]（0 = 確かめない）
+route_change_while_wrong_way = true  # v5 6.7 節: 逆走中に決意による経路変更を選ぶか
+full_shelter_check_edges = ["E130", "E107"]   # A16。→ Phase 2（D9）
+full_shelter_check_threshold = 1.0    # Q2: 満杯（収容率 1.0）になってから強制 U ターン（DICOMO2026 実装は 0.99）
+full_shelter_check_distance = 100.0   # 避難地（駐車場の中心）まで 100 m 以内に入った時点で判定（全員同じ。2026-12-27 決定）
+wrong_way_lane_index = 2
+wrong_way_lane_change_duration = 1000.0
+wrong_way_lane_change_mode = 512
+wrong_way_forbidden_edges = ["E2", "E3", "E107", "E130", "-E130", "-E129", "-E128", "-E104", "-E105", "-E106"]
+wrong_way_slow_speed = 2.0       # B6: 向かい合った両車両（DICOMO2026 実装は 3.0、逆走車だけ）
+wrong_way_slow_duration = 15.0
+head_on_distance = 50.0          # B7・D7: 前方から向かってくる車両との距離
+head_on_opposite_lane_index = 1  # 対向 edge の通常の車線
+wrong_way_confirm_window = 10.0  # B18: 逆走の要求から、実際に車線を移ったかを確かめるまでの猶予 [s]
+abandoned_block_duration = 60.0  # D15（案C）: 乗り捨てた車両が車線を塞ぐ時間 [s]。0 なら DICOMO2026 と同じ（すぐ取り除く）
+abandonment_forbidden_edges = ["-E130", "-E129", "-E128", "-E104", "-E105", "-E106"]
+# 逆走車線の終端付近での降車（2026-12-28 決定）: 逆走用の車線の終端（入口の手前）で車を置き、歩いて避難地に入る。
+# 後から来た逆走車両は、置かれた車両の後ろに連なって停まり、そこで降りる。置いた車両は最後まで残り、通信しない。
+# 運転者は徒歩で到着として数える（避難地の容量を使わない）。決意による乗り捨てとは別に数える。
+ww_dismount_enabled = true
+ww_dismount_terminal_edges = ["E130", "E107"]   # 逆走用の車線の終端の道路（この先は避難地の道路 E3・E2）
+ww_dismount_stop_margin = 1.0                   # 終端から手前に停める距離 [m]
+ww_dismount_queue_gap = 1.0                     # 置かれた車両の後ろで止まったとみなす車間（minGap を除いた距離）[m]
+ww_dismount_entry_gap = 25.0                    # 道路の終わりで止まり、交差点を渡った先の最初の車両が置かれた車両で、ここまでの距離なら降りる [m]
+                                                # （列が次の道路の始まりまで伸び、交差点の先に入れない。交差点の中の長さは最大約 25 m）
+# 案1（2026-12-30 決定）: 入口の手前の道路の逆走用の車線で、逆走中の車両が乗り捨てを選んだら、降車として扱う
+# （車はその場に残り、後続はその後ろで降りる。乗り捨ての数には入れない）
+ww_dismount_zone_edges = ["E128", "E129", "E130", "E105", "E106", "E107"]
+
+[lane_change]
+initial_mode = 1                 # 生成時（init_driver_behavior）
+per_step_mode = 1024             # 毎 step 設定
+preserve_wrong_way_mode = true   # N3: true なら逆走中・逆走の要求中の車両に per_step_mode を上書きしない（false = DICOMO2026 実装）
+
+[slope_control]                  # 式7 ＋ JIP 由来の密度係数・平滑化（B8）
+v_free = 6.0                     # B8（DICOMO2026 実装は 5.0）
+v_min = 2.0
+gap_min = 7.0
+tau = 1.8
+alpha = 0.5
+slow_time = 1.0
+density_radius = 50.0
+density_normalizer = 10.0
+density_coeff_k = 12.0
+density_coeff_inflection = 0.35
+density_coeff_min = 0.4
+shelters = ["ShelterA_1", "ShelterB_1"]   # v5 6.3 節: 速度制御を置く避難地の手前
+
+[congestion_detection]           # 「渋滞に巻き込まれた」の判定（N5。値は DICOMO2026 実装のまま）
+leader_search_dist = 100.0
+leader_gap_threshold = 20.0
+density_threshold = 0.03
+front_vehicle_threshold = 5      # ここまでは mode = "instant" の値
+mode = "instant"                  # v5 6.2 節: "window" = 直近の平均速度と前方の台数、"instant" = 瞬間の速度と同じ道路の台数
+window_s = 90.0                  # 平均速度の窓 [s]（信号の 1 周期 86 s より長い）。出発からこの時間までは渋滞と判定しない
+enter_speed = 2.0                # 平均速度がこの値未満 [m/s] で、
+ahead_distance = 100.0           # 経路に沿って前方この距離 [m] に
+min_vehicles_ahead = 6           # この台数以上いれば渋滞の始まり
+exit_speed = 3.0                 # 平均速度がこの値以上 [m/s] で終わり
+
+# 区間別の渋滞（図のため。運転者の判断には使わない。SPEC v5 6.2 節の最後）
+# 区間は A・B への経路を X1（E100 の終点）・Y1（E103 の終点）・X2（E121 の終点）・Y2（E127 の終点）で分けたもの
+[section_congestion]
+interval_s = 30.0                # 台数と平均速度を記録する間隔。0 なら記録しない
+speed_threshold = 3.0            # 区間の平均速度がこの値未満 [m/s]
+min_vehicles = 5                 # かつ、この台数以上が
+min_duration_s = 60.0            # この秒数以上続いたら渋滞
+
+[section_congestion.sections]
+"start_A-X1" = ["-E1", "E100"]
+"X1-Y1" = ["E101", "E102", "E103"]
+"Y1-A" = ["E104", "E105", "E106", "E107"]
+"start_B-X2" = ["E1", "E120", "E121"]
+"X2-Y2" = ["E122", "E123", "E124", "E125", "E126", "E127"]
+"Y2-B" = ["E128", "E129", "E130"]
+"X1-X2" = ["E110", "E111", "E112", "E113", "E114", "E115", "E116"]
+"X2-X1" = ["-E116", "-E115", "-E114", "-E113", "-E112", "-E111", "-E110"]
+"Y1-Y2" = ["E108", "E109", "E140", "E141", "E142", "E143", "E144"]
+"Y2-Y1" = ["-E144", "-E143", "-E142", "-E141", "-E140", "-E109", "-E108"]
+"A-Y1" = ["-E107", "-E106", "-E105", "-E104"]
+"B-Y2" = ["-E130", "-E129", "-E128"]

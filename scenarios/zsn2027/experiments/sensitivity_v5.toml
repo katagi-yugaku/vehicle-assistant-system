@@ -1,0 +1,28 @@
+# ZSN2027 感度分析 v5（2027-01-01）: 基準から 1 つずつ変える。10 種 × 方式 3 = 30 条件 × 50 seed = 1,500 run
+#   基準: 信号なし・浸透率 0.5・600 台・容量 A 200 / B 1,600（main_v5 の notls_none・notls_v2v_p050・notls_dtn_p050。ここでは回さない）
+#   slopeAB は、B の手前にも A と同じ減速を置く（B も渋滞する場合）
+#   cardep10・20・30 は、車でないと避難できない人の割合（乗り捨てと逆走を選ばない。経路変更は選ぶ）
+#   t1・t2・θ は車両数を変えても固定する。seed は main_v5 と同じ（対にして比べる）
+
+[experiment]
+name = "sensitivity_v5"
+config = "configs/base.toml"
+seeds = "51-100"
+backend = "libsumo"
+
+[factors.mode]
+none = ['condition.communication_mode="none"', "simulation.tls_all_off=true"]
+v2v = ['condition.communication_mode="v2v_only"', "condition.v2v_capable_rate=0.5", "simulation.tls_all_off=true"]
+dtn = ['condition.communication_mode="v2v_dtn"', "condition.v2v_capable_rate=0.5", "simulation.tls_all_off=true"]
+
+[factors.variant]
+capA100 = ["shelters.ShelterA_1.capacity=100"]
+capA350 = ["shelters.ShelterA_1.capacity=350"]
+allowfull = ["route_evaluation.exclude_known_full_shelters=false"]
+maxrc1 = ["behavior.max_route_changes=1"]
+slopeAB = ['slope_control.shelters=["ShelterA_1", "ShelterB_1"]']
+N400 = ["demand.num_vehicles=400", "demand.vehicles_by_start_edge.-E1=200", "demand.vehicles_by_start_edge.E1=200"]
+N800 = ["demand.num_vehicles=800", "demand.vehicles_by_start_edge.-E1=400", "demand.vehicles_by_start_edge.E1=400"]
+cardep10 = ["condition.car_dependent_rate=0.1"]
+cardep20 = ["condition.car_dependent_rate=0.2"]
+cardep30 = ["condition.car_dependent_rate=0.3"]

@@ -1,0 +1,34 @@
+# ZSN2027 ヒートマップ v5（2027-01-01）: 経路変更の閾値 θ_rc × 同調性の強さ U。7 × 7 × 3 方式 = 147 条件 × 50 seed = 7,350 run
+#   浸透率 0.5（システムなしは通信なし）。信号なし（基準）
+#   θ_va・θ_ww は動かさない。θ_rc < θ_va < θ_ww を保つには、再調整後の θ_va の平均が 5,450 より大きいこと（投入前に確かめる）
+#   U の標準偏差は平均に比例（基準 700 で 150）。U = 0 は「同調性なし」で、抑制 D も 0 にする
+#   前提と seed は main_v5.toml と同じ。bias_v5.toml の代わり
+
+[experiment]
+name = "heatmap_v5"
+config = "configs/base.toml"
+seeds = "51-100"
+backend = "libsumo"
+
+[factors.mode]
+none = ['condition.communication_mode="none"', "simulation.tls_all_off=true"]
+v2v = ['condition.communication_mode="v2v_only"', "condition.v2v_capable_rate=0.5", "simulation.tls_all_off=true"]
+dtn = ['condition.communication_mode="v2v_dtn"', "condition.v2v_capable_rate=0.5", "simulation.tls_all_off=true"]
+
+[factors.theta_rc]
+rc4250 = ["attributes.active.theta_rc.mean=4250.0"]
+rc4450 = ["attributes.active.theta_rc.mean=4450.0"]
+rc4650 = ["attributes.active.theta_rc.mean=4650.0"]
+rc4850 = ["attributes.active.theta_rc.mean=4850.0"]
+rc5050 = ["attributes.active.theta_rc.mean=5050.0"]
+rc5250 = ["attributes.active.theta_rc.mean=5250.0"]
+rc5450 = ["attributes.active.theta_rc.mean=5450.0"]
+
+[factors.conformity]
+U0 = ["attributes.active.U.mean=0.0", "attributes.active.U.sd=0.0", "attributes.active.D.mean=0.0", "attributes.active.D.sd=0.0"]
+U175 = ["attributes.active.U.mean=175.0", "attributes.active.U.sd=37.5"]
+U350 = ["attributes.active.U.mean=350.0", "attributes.active.U.sd=75.0"]
+U525 = ["attributes.active.U.mean=525.0", "attributes.active.U.sd=112.5"]
+U700 = ["attributes.active.U.mean=700.0", "attributes.active.U.sd=150.0"]
+U875 = ["attributes.active.U.mean=875.0", "attributes.active.U.sd=187.5"]
+U1050 = ["attributes.active.U.mean=1050.0", "attributes.active.U.sd=225.0"]

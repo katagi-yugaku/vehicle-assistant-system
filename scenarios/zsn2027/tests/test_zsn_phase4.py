@@ -51,7 +51,7 @@ def test_vehicle_output_and_a14(tmp_path):
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr[-3000:]
     rows = list(csv.DictReader((tmp_path / "vehicles.csv").open()))
-    assert len(rows) == 400
+    assert len(rows) == 600
     for r in rows:
         if r["arrival_time"]:
             # A13: 所要時間 = 到着 − 実際の出発（シミュレーション時刻ではない）

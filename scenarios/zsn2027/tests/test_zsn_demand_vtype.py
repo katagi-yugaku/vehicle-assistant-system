@@ -47,12 +47,12 @@ def test_generate_demand_counts_and_constant_interval(base_config_path, monkeypa
     start_end = {"-E1": ["E2", "E3"], "E1": ["E2", "E3"]}
     cfg["demand"]["departure_process"] = "fixed_interval"                # これまでの等間隔
     ids = runner.generate_demand(cfg, start_end, EDGES, make_rng(1, "demand"))
-    assert len(ids) == 400
-    assert sum(1 for c in fake.calls if c[0] == "-E1") == 200
-    assert sum(1 for c in fake.calls if c[0] == "E1") == 200
+    assert len(ids) == 600
+    assert sum(1 for c in fake.calls if c[0] == "-E1") == 300
+    assert sum(1 for c in fake.calls if c[0] == "E1") == 300
     assert {c[3] for c in fake.calls} == {5.0}                         # B4: 一定 5 s
     departs = [c[4] for c in fake.calls if c[0] == "-E1"]
-    assert departs[:3] == [0.0, 5.0, 10.0] and departs[-1] == 995.0
+    assert departs[:3] == [0.0, 5.0, 10.0] and departs[-1] == 1495.0
     # destination_probabilities: -E1 → E2（A）、E1 → E3（B）
     assert {c[1] for c in fake.calls if c[0] == "-E1"} == {"E2"}
     assert {c[1] for c in fake.calls if c[0] == "E1"} == {"E3"}
@@ -77,7 +77,7 @@ def test_poisson_departures(base_config_path, monkeypatch):
     for origin in ("-E1", "E1"):
         t = np.array([x[4] for x in a if x[0] == origin])
         gaps = np.diff(np.concatenate([[0.0], t]))
-        assert len(t) == 200 and (gaps > 0).all() and np.all(np.diff(t) >= 0)
+        assert len(t) == 300 and (gaps > 0).all() and np.all(np.diff(t) >= 0)
         assert 4.0 < gaps.mean() < 6.0 and 0.7 < gaps.std() / gaps.mean() < 1.3   # 指数分布: 標準偏差 ≈ 平均
     # 目的地の乱数（demand）は出発時刻（departure）と別なので、目的地の並びは等間隔のときと同じ
     cfg["demand"]["departure_process"] = "fixed_interval"

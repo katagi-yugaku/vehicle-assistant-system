@@ -1,0 +1,30 @@
+# ZSN2027 本実験 v5（2027-01-01）: 浸透率を主軸にする。26 条件 × 50 seed = 1,300 run
+#   信号 2 × 通信 13（システムなし ＋ V2V・DTN × 浸透率 0.1 / 0.3 / 0.5 / 0.7 / 0.9 / 1.0）
+#   前提: claude/SPEC_v5_penetration.md の実装・試走（pilot_demand_v5）・再調整が済み、configs/base.toml に反映されていること
+#   車両数（600 台）・出発間隔・容量・終了時刻・分布の値は base.toml に入れる（ここには書かない）
+#   seed は 51〜100（1〜50 は規則を決める前に結果を見ているので使わない）
+
+[experiment]
+name = "main_v5"
+config = "configs/base.toml"
+seeds = "51-100"
+backend = "libsumo"
+
+[factors.signals]
+tls = ["simulation.tls_all_off=false"]   # 比較
+notls = ["simulation.tls_all_off=true"]   # 基準（停電）
+
+[factors.comm]
+none = ['condition.communication_mode="none"']
+v2v_p010 = ['condition.communication_mode="v2v_only"', "condition.v2v_capable_rate=0.1"]
+v2v_p030 = ['condition.communication_mode="v2v_only"', "condition.v2v_capable_rate=0.3"]
+v2v_p050 = ['condition.communication_mode="v2v_only"', "condition.v2v_capable_rate=0.5"]
+v2v_p070 = ['condition.communication_mode="v2v_only"', "condition.v2v_capable_rate=0.7"]
+v2v_p090 = ['condition.communication_mode="v2v_only"', "condition.v2v_capable_rate=0.9"]
+v2v_p100 = ['condition.communication_mode="v2v_only"', "condition.v2v_capable_rate=1.0"]
+dtn_p010 = ['condition.communication_mode="v2v_dtn"', "condition.v2v_capable_rate=0.1"]
+dtn_p030 = ['condition.communication_mode="v2v_dtn"', "condition.v2v_capable_rate=0.3"]
+dtn_p050 = ['condition.communication_mode="v2v_dtn"', "condition.v2v_capable_rate=0.5"]
+dtn_p070 = ['condition.communication_mode="v2v_dtn"', "condition.v2v_capable_rate=0.7"]
+dtn_p090 = ['condition.communication_mode="v2v_dtn"', "condition.v2v_capable_rate=0.9"]
+dtn_p100 = ['condition.communication_mode="v2v_dtn"', "condition.v2v_capable_rate=1.0"]

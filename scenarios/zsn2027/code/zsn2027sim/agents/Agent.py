@@ -151,6 +151,10 @@ class Agent:
         self.tsunami_info_obtained_flg: bool = False
         self.route_congestion_info_obtained_flg: bool = False
         self.shelter_full_info_obtained_flg: bool = False
+        # ZSN2027 v5 (6.4 節): 避難地 → その避難地の満杯情報を（目的地のときに）得た時刻
+        self.zsn_full_times: dict[str, float] = {}
+        # ZSN2027 v5 (1 節の 6): 強制 U ターンで自分が満杯を見た避難地。知識だけで、通信では伝えない
+        self.zsn_self_observed_full: set = set()
 
     # ドライバーの現在の車線変更動機付け値の更新
     def update_calculated_motivation_value(self, current_time:float):
