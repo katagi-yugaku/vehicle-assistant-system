@@ -166,7 +166,7 @@ def test_sensitivity_v2_experiment_has_141_conditions():
 
 
 @pytest.mark.parametrize("name,count,seeds", [("main_v5", 26, (51, 100)), ("heatmap_v5", 147, (51, 100)),
-                                              ("sensitivity_v5", 30, (51, 100)), ("pilot_demand_v5", 3, (1001, 1050))])
+                                              ("sensitivity_v5", 54, (51, 100)), ("pilot_demand_v5", 3, (1001, 1050))])
 def test_v5_experiments_change_only_the_intended_keys(name, count, seeds):
     """条件数・seed と、各条件の設定が base.toml から --set に書いた key だけ変わっていること。"""
     spec = rx.load_spec(ZSN_DIR / "experiments" / f"{name}.toml")

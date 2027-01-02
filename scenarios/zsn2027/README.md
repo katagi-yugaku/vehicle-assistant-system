@@ -16,7 +16,7 @@ code/zsn2027sim/        evacsim から copy して直した package ＋ config /
 configs/base.toml       全 parameter（未知の key はエラー）
 data/                   地図・需要（dicomo2026 の地図と、逆走用の車線を整えた地図 v2 = 既定。需要 file は commit b527323 の内容）
 data/net_v2/            地図 v2 の変更点（tools/build_net_v2.sh で作り直せる）
-experiments/            計算機での実験定義（v5: pilot_demand_v5 150 run、main_v5 1,300 run、heatmap_v5 7,350 run、sensitivity_v5 1,500 run。smoke.toml = 動作確認 12 run。main.toml などは v5 より前の定義）
+experiments/            計算機での実験定義（v5: pilot_demand_v5 150 run、main_v5 1,300 run、heatmap_v5 7,350 run、calib_va_v5 250 run、sensitivity_v5 2,700 run。smoke.toml = 動作確認 12 run。main.toml などは v5 より前の定義）
 tests/                  回帰 test（pytest）
 tools/                  再現性の確認など
 results/                出力（既定: results/<run.name>/seed_<seed>/）
@@ -108,6 +108,9 @@ $PY scenarios/zsn2027/tools/run_batch.py --name main/dtn_R0.5 --seeds 1-50 --job
 
 # 条件ごとの集計（所要時間の CDF を run ごとに求めて平均し 95% 信頼区間、指標の平均と信頼区間）
 $PY scenarios/zsn2027/tools/aggregate.py --out OUT --group "dtn_R0.5=scenarios/zsn2027/results/main/dtn_R0.5/seed_*"
+
+# 行動（経路変更・強制 U ターン・乗り捨て・逆走）の時間ごと・場所ごと・run ごとの分布（CSV と図。計算機の集計では CSV だけ）
+$PY scenarios/zsn2027/tools/action_distribution.py --out OUT --group "none=scenarios/zsn2027/runs/<実験ID>/out/<条件>/seed_*"
 
 # 検証の項目（運転者の保存、通信なし、収容率、情報の取得、属性の抽選、vType）
 $PY scenarios/zsn2027/tools/verify_runs.py --out OUT/verification.md RUN_DIR ...

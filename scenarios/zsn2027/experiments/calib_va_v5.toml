@@ -1,0 +1,21 @@
+# ZSN2027 再調整 v5（2027-01-02）: θ_va の平均を決める。5 条件 × 50 seed = 250 run
+#   システムなし・信号なし（基準）、t1・t2 = 310・350、調整用の seed だけを使う
+#   目標: 乗り捨て率 約 18%（全運転者 600 人で割る。中井ほか 2013、95% CI 11.5〜27.5%）。SPEC_v5_penetration.md の 5 節
+#   θ_rc（4,850）< θ_va < θ_ww（5,750）を保つ（5,800・5,900 は順番が逆になるので、率の変わり方を見るためだけ）。平均だけでなく、run ごとのばらつきと、A が満車になった run の数も見る
+#   ヒートマップは θ_rc を 5,450 まで動かすので、5,450 以下に決まったらヒートマップの範囲を見直す
+
+[experiment]
+name = "calib_va_v5"
+config = "configs/base.toml"
+seeds = "1001-1050"
+backend = "libsumo"
+
+[factors.fixed]
+none = ['condition.communication_mode="none"', "simulation.tls_all_off=true"]
+
+[factors.theta_va]
+va5500 = ["attributes.active.theta_va.mean=5500.0"]
+va5600 = ["attributes.active.theta_va.mean=5600.0"]
+va5700 = ["attributes.active.theta_va.mean=5700.0"]
+va5800 = ["attributes.active.theta_va.mean=5800.0"]
+va5900 = ["attributes.active.theta_va.mean=5900.0"]

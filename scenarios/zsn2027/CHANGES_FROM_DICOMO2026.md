@@ -182,6 +182,10 @@ Phase 3 の時点で、行動モデル（A1、A6〜A8、A17、B17、B18、B20、
 | 6.6 | 車でないと避難できない人（乗り捨てと逆走を選ばない） | `condition.car_dependent_rate`（0.0） | `seeds.py` の stream `car_dependent` |
 | 6.7 | 逆走車両が対向車線をふさぐ間は U ターンできない。走行中なら待ち、置かれた車ならその場で降りる（車でないと避難できない人は入口まで進んで降りる） | `behavior.uturn_blocked_by_wrong_way`（true → false）、`uturn_clear_distance` | `runner.py`、`uturn_blocked.csv`、`left_car_at_full_shelter.csv` |
 | 6.7 | 前方 50 m に対向車がいれば逆走を始めない。逆走中は経路変更を選ばない | `behavior.wrong_way_start_clear_distance`（50 → 0）、`route_change_while_wrong_way`（false → true） | `runner.py` |
+| 6.8 | 乗り捨てた車両は 60 s 塞いだ後も路肩に残る。後続は横を 2.0 m/s 以下で抜ける。真横に逆走車両がいれば抜けられない（2027-01-02） | `behavior.abandoned_after_block`（"shoulder"）、`abandoned_pass_speed`（2.0）、`abandoned_pass_blocked_by_wrong_way`（true） | `sim/shoulder.py`、`runner.pass_shoulder_cars` |
+| 6.3 | 入口手前の減速を A・B の両方に戻した（2027-01-02） | `slope_control.shelters` | — |
+| 6.10 | B(t) は渋滞の中だけで増え、行動の後も次の渋滞で続きから増える。自分の意思での経路変更は 1 回まで（2027-01-02） | `behavior.carry_over_motivation`（true）、`behavior.max_route_changes`（1） | `runner.reset_motivation_after_action`・`CARRIED` |
+| 6.11 | 信号なしのとき、合流点 Y2 は先に着いた車から 1 台ずつ進む（2027-01-02） | `network.sumocfg_tls_off` | `tools/make_allway_net.py` |
 
 仕様に書かれていない点の解釈（著者が確定 2027-01-02）:
 - 行動の後は直近 90 s の速度の記録も消す。そのため行動から 90 s は渋滞と判定しない
@@ -190,4 +194,4 @@ Phase 3 の時点で、行動モデル（A1、A6〜A8、A17、B17、B18、B20、
 - 強制 U ターンの後は逆走の印を消す
 - 乗り捨てられて 60 s 車線をふさぐ逆走車両も「置かれた車」と数える
 
-確認用の道具: `tools/trace_motivation.py`（S_a(t) の時系列と、順序・リセットの検査）、`tools/probe_wrong_way_block.py`（逆走の列を人工的に作る）。test は `tests/test_zsn_v5.py`。
+確認用の道具: `tools/trace_motivation.py`（S_a(t) の時系列と、順序・リセットの検査）、`tools/probe_wrong_way_block.py`（逆走の列を人工的に作る）、`tools/probe_shoulder.py`（路肩の車両の横を抜ける場面を作る）。test は `tests/test_zsn_v5.py`。

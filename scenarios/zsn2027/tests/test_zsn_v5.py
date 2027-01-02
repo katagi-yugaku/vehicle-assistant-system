@@ -16,7 +16,7 @@ from zsn2027sim import runner
 from zsn2027sim.config import ConfigError, load_config
 from zsn2027sim.core import behavior_model as bm
 from zsn2027sim.seeds import derive_seed
-from zsn2027sim.sim import nearest_shelter, road_scan, sections
+from zsn2027sim.sim import nearest_shelter, road_scan, sections, shoulder
 from zsn2027sim.sim.jam_state import WindowCongestion
 from zsn2027sim.sim.route_change import RouteChangeManager
 
@@ -26,12 +26,16 @@ V5_KEYS = {
     "route_evaluation.require_positive_gain": (True, False),
     "behavior.action_selection": ("first_crossing", "theta_order"),
     "behavior.reset_after_action": (True, False),
-    "behavior.max_route_changes": (0, 1),
+    "behavior.max_route_changes": (1, 1),                                 # 6.10 節: 2027-01-02 に 1 へ戻した
+    "behavior.carry_over_motivation": (True, False),
+    "network.sumocfg_tls_off": ("ishinomaki_two_shelter_v2_allway.sumocfg", ""),
     "behavior.uturn_blocked_by_wrong_way": (True, False),
     "behavior.wrong_way_start_clear_distance": (50.0, 0.0),
     "behavior.route_change_while_wrong_way": (False, True),
     "congestion_detection.mode": ("window", "instant"),
-    "slope_control.shelters": (["ShelterA_1"], ["ShelterA_1", "ShelterB_1"]),
+    "slope_control.shelters": (["ShelterA_1", "ShelterB_1"], ["ShelterA_1", "ShelterB_1"]),   # 2027-01-02: 両方に戻した
+    "behavior.abandoned_after_block": ("shoulder", "remove"),
+    "behavior.abandoned_pass_blocked_by_wrong_way": (True, False),
     "information.full_motivation_current_target_only": (True, False),
     "condition.car_dependent_rate": (0.0, 0.0),
 }
@@ -55,7 +59,8 @@ def test_legacy_config_differs_from_20270101_1400_only_by_new_keys():
 
 @pytest.mark.parametrize("override", ['behavior.action_selection="other"', 'congestion_detection.mode="other"',
                                       "behavior.max_route_changes=-1", "motivation.base.table_max_time=7000",
-                                      'slope_control.shelters=["ShelterX"]', "condition.car_dependent_rate=1.5"])
+                                      'slope_control.shelters=["ShelterX"]', "condition.car_dependent_rate=1.5",
+                                      'behavior.abandoned_after_block="other"', "behavior.abandoned_pass_speed=0"])
 def test_invalid_values_are_errors(override):
     with pytest.raises(ConfigError):
         load_config(BASE_CONFIG, [override])
@@ -96,7 +101,7 @@ def test_same_crossing_time_is_ordered_by_theta():
 
 def test_reset_clears_encounter_but_keeps_knowledge(monkeypatch):
     from zsn2027sim.agents.Agent import Agent
-    monkeypatch.setattr(runner, "CFG", load_config(BASE_CONFIG))
+    monkeypatch.setattr(runner, "CFG", load_config(BASE_CONFIG, ["behavior.carry_over_motivation=false"]))
     jam = WindowCongestion(window_s=90, enter_speed=2, exit_speed=3, min_vehicles_ahead=6)
     monkeypatch.setattr(runner, "JAM", jam)
     monkeypatch.setattr(runner, "CROSSINGS", {"v": bm.CrossingTracker()})
@@ -113,6 +118,32 @@ def test_reset_clears_encounter_but_keeps_knowledge(monkeypatch):
     assert agent.get_tsunami_info_obtained_flg() is True and agent.get_tsunami_info_obtained_time() == 500.0
     assert agent.zsn_full_times == {"ShelterA_1": 500.0} and agent.zsn_self_observed_full == {"ShelterA_1"}
     assert runner.CROSSINGS == {}
+
+
+@pytest.mark.parametrize("left_at,expected", [(None, 400.0), (420.0, 320.0)])
+def test_carry_over_counts_only_time_inside_congestion(monkeypatch, left_at, expected):
+    """6.10 節: 渋滞の中にいた時間を引き継ぐ。渋滞を抜けてから行動したなら、外の時間は入れない。情報の時刻は変えない。"""
+    from zsn2027sim.agents.Agent import Agent
+    monkeypatch.setattr(runner, "CFG", load_config(BASE_CONFIG))
+    monkeypatch.setattr(runner, "JAM", None)
+    monkeypatch.setattr(runner, "CROSSINGS", {})
+    monkeypatch.setattr(runner, "CARRIED", {})
+    monkeypatch.setattr(runner, "LEFT_JAM", {} if left_at is None else {"7": left_at})
+    agent = Agent("init_ShelterA_1_7", "ShelterA_1", *([float("nan")] * 10))
+    agent.set_encounted_congestion_time(100.0)
+    agent.set_encounted_congestion_flg(True)
+    agent.set_tsunami_info_obtained_flg(True)
+    agent.set_tsunami_info_obtained_time(50.0)
+    runner.reset_motivation_after_action(agent, 500.0)
+    assert runner.CARRIED == {"7": expected} and runner.LEFT_JAM == {}
+    assert agent.get_encounted_congestion_flg() is False and agent.get_tsunami_info_obtained_time() == 50.0
+    runner.reset_motivation_after_action(agent, 600.0)                   # 次の渋滞の前にまた行動（強制 U ターン）しても残る
+    assert runner.CARRIED == {"7": expected}
+
+
+def test_carry_over_requires_reset():
+    with pytest.raises(ConfigError):
+        load_config(BASE_CONFIG, ["behavior.reset_after_action=false"])
 
 
 # ---------------- 2.1 節: 経路変更の回数 ----------------
@@ -459,7 +490,9 @@ def test_wrong_way_rows_at_a_full_shelter(tmp_path):
     probe = ZSN_DIR / "tools" / "probe_wrong_way_block.py"
     fixed = [x for s in ("attributes.active.theta_rc.mean=1e6", "attributes.active.theta_va.mean=1e6",
                          "attributes.active.theta_ww.mean=1e6", 'condition.communication_mode="none"',
-                         "shelters.ShelterA_1.capacity=60") for x in ("--set", s)]
+                         "shelters.ShelterA_1.capacity=60",
+                         # 6.7 節だけを調べる: B への合流待ちと、路肩に残した車両（6.8 節）の影響を除く
+                         'slope_control.shelters=["ShelterA_1"]', 'behavior.abandoned_after_block="remove"') for x in ("--set", s)]
     moving = _start(probe, tmp_path, "--out", str(tmp_path / "moving"), "--seed", "903", "--every", "20", "--after-full", *fixed)
     parked = _start(probe, tmp_path, "--out", str(tmp_path / "parked"), "--seed", "902", "--every", "5", *fixed,
                     "--set", "condition.car_dependent_rate=0.3")
@@ -484,7 +517,8 @@ def test_trace_checks_order_and_reset(tmp_path):
     """4 節の確認 3・4・8・9 と、車でないと避難できない人（割合 1.0 で乗り捨て・逆走 0 件）。"""
     trace = ZSN_DIR / "tools" / "trace_motivation.py"
     low = [x for s in ("attributes.active.theta_rc.mean=2000.0", 'slope_control.shelters=["ShelterA_1", "ShelterB_1"]',
-                       "condition.v2v_capable_rate=0.5") for x in ("--set", s)]
+                       "condition.v2v_capable_rate=0.5", "behavior.carry_over_motivation=false",
+                       "behavior.max_route_changes=0") for x in ("--set", s)]      # 0 に戻す規則の確認。持ち越しは下の test
     repeat = _start(trace, tmp_path, "--out", str(tmp_path / "repeat"), "--seed", "102", *low, "--set", "shelters.ShelterA_1.capacity=1600")
     dependent = _start(CODE_DIR / "run_zsn2027.py", tmp_path, "--config", str(BASE_CONFIG), "--seed", "104",
                        "--output-dir", str(tmp_path / "dep"), "--set", "condition.car_dependent_rate=1.0",
@@ -497,3 +531,131 @@ def test_trace_checks_order_and_reset(tmp_path):
     assert c["table"] == c["table_same_as_before_v5"] + c["table_rejected_not_faster"]
     s = json.loads((tmp_path / "dep" / "summary.json").read_text())
     assert (s["vehicle_abandonment_count"], s["wrong_way_driving_count"], s["v5"]["car_dependent_drivers"]) == (0, 0, 600)
+
+
+# ---------------- 6.8 節: 乗り捨てた車両を路肩に残す ----------------
+
+@pytest.fixture
+def shoulder_road(road, monkeypatch):
+    """E2 の 50 m に路肩の車両。me が後ろから近づく。速度の指定と降車を記録する。"""
+    st = SimpleNamespace(speed={}, now={}, left=[], parked=set(), vehicles=road)
+    fake = runner.traci
+    fake.vehicle.getSpeed = lambda v: st.now.get(v, 0.0)
+    fake.vehicle.setSpeed = lambda v, s: st.speed.__setitem__(v, s)
+    fake.vehicle.getIDList = lambda: list(road)
+    monkeypatch.setattr(shoulder, "traci", fake)
+    shoulder.reset()
+    for name in ("HEAD_ON_UNTIL", "UTURN_WAITING", "PASS_WAITING", "PASS_WAIT_TIME"):
+        monkeypatch.setattr(runner, name, {})
+    for name in ("SHOULDER_SLOWED", "SHOULDER_PASSED"):
+        monkeypatch.setattr(runner, name, set())
+    monkeypatch.setattr(runner, "PASS_BLOCK_ROWS", [])
+    monkeypatch.setattr(runner, "CAR_DEPENDENT", set())
+    monkeypatch.setattr(runner, "SHOULDER_CARS", [shoulder.ShoulderCar("x", "E2", 50.0, 1, 0.0)])
+    monkeypatch.setattr(runner, "_is_driverless", lambda v: v in st.parked)
+    info = SimpleNamespace(get_edgeID_connect_target_shelter=lambda: "E2")
+    monkeypatch.setattr(runner, "agent_by_vehID_dict", {"me": object()})
+    monkeypatch.setattr(runner, "vehInfo_by_vehID_dict", {"me": info})
+    monkeypatch.setattr(runner, "find_shelter_by_edgeID_connect_target_shelter", lambda e, lst: None)
+    monkeypatch.setattr(runner, "_leave_car_at_full_shelter",
+                        lambda v, e, i, a, s, t, how, waited: (st.left.append((v, how)), st.parked.add(v), True)[-1])
+    def step(pos, speed, t=1.0, slope=None, lane="E2_1"):
+        road["me"] = (lane, pos, R, 0 if lane.startswith("E1") else 1)
+        st.now["me"] = speed
+        st.speed.clear()
+        runner.pass_shoulder_cars(t, slope or {})
+        return st.speed.get("me")
+    st.step = step
+    yield st
+    shoulder.reset()
+
+
+def test_passes_shoulder_car_slowly_and_speeds_up_again(shoulder_road):
+    assert shoulder_road.step(5.0, 9.0) is None                           # 抜ける範囲まで 38 m: まだ落とさない
+    assert shoulder_road.step(43.1, 9.0) == 2.0                           # 真横の範囲（前後 6.97 m）に入った
+    assert shoulder_road.step(50.0, 2.0, slope={"me": 1.0}) == 1.0        # 入口手前の減速の方が遅ければ、そちら
+    assert shoulder_road.step(56.9, 2.0) == 2.0
+    assert shoulder_road.step(57.1, 2.0) == -1 and runner.SHOULDER_SLOWED == set()
+    assert runner.SHOULDER_PASSED == {("me", "x")}
+
+
+@pytest.mark.parametrize("lane,pos,stops", [
+    ("E2_2", 50.0, True), ("E2_2", 56.9, True), ("E2_2", 43.1, True),
+    ("E2_2", 57.1, False), ("E2_2", 42.9, False),
+    ("E2_1", 56.0, False),                                               # 通常の車線の車両
+])
+def test_wrong_way_vehicle_beside_blocks_passing(shoulder_road, lane, pos, stops):
+    shoulder_road.vehicles["w" if lane.endswith("2") else "c"] = (lane, pos, R, 1)
+    assert (shoulder_road.step(42.0, 0.0) == 0.0) is stops
+    runner.CFG["behavior"]["abandoned_pass_blocked_by_wrong_way"] = False
+    assert shoulder_road.step(42.0, 0.0) != 0.0
+
+
+def test_waits_for_moving_wrong_way_vehicle_then_passes(shoulder_road):
+    shoulder_road.vehicles["w"] = ("E2_2", 50.0, R, 1)
+    assert [shoulder_road.step(42.0, 0.0, t) for t in (10.0, 11.0)] == [0.0, 0.0]
+    shoulder_road.vehicles["w"] = ("E2_2", 60.0, R, 1)
+    assert shoulder_road.step(42.0, 0.0, 14.0) != 0.0
+    assert runner.PASS_WAIT_TIME == {"me": 4.0} and len(runner.PASS_BLOCK_ROWS) == 1 and shoulder_road.left == []
+
+
+def test_parked_wrong_way_vehicle_makes_the_driver_walk_except_car_dependent(shoulder_road):
+    shoulder_road.vehicles["w"] = ("E2_2", 50.0, R, 1)
+    shoulder_road.parked.add("w")
+    runner.CAR_DEPENDENT.add("me")
+    shoulder_road.step(42.0, 0.0)
+    assert shoulder_road.left == [] and "me" in runner.PASS_WAITING
+    runner.CAR_DEPENDENT.clear()
+    shoulder_road.step(42.0, 0.0, 2.0)
+    assert shoulder_road.left == [("me", "pass_blocked")]
+
+
+def test_vehicle_already_passing_is_not_stopped(shoulder_road):
+    shoulder_road.vehicles["w"] = ("E2_2", 50.0, R, 1)
+    assert shoulder_road.step(45.0, 2.0) == 2.0
+
+
+def test_waits_before_the_junction_if_there_is_no_room_after_it(shoulder_road, monkeypatch):
+    monkeypatch.setattr(runner, "SHOULDER_CARS", [shoulder.ShoulderCar("x", "E2", 6.0, 1, 0.0)])
+    shoulder_road.vehicles["w"] = ("E2_2", 6.0, R, 1)
+    assert shoulder_road.step(99.0, 0.0, lane="E1_1") == 0.0             # 手前の道路の終わり
+    assert shoulder_road.step(5.0, 1.0, lane=":J_1") != 0.0              # 交差点の中では止まらない
+
+
+@slow
+def test_shoulder_cars_in_sumo(tmp_path):
+    """6.8 節の確認: 乗り捨てと、置かれた逆走車両の列を人工的に作る。"""
+    probe = ZSN_DIR / "tools" / "probe_shoulder.py"
+    fixed = [x for s in ("attributes.active.theta_rc.mean=1e6", "attributes.active.theta_va.mean=1e6",
+                         "attributes.active.theta_ww.mean=1e6", 'condition.communication_mode="none"') for x in ("--set", s)]
+    args = ("--seed", "903", "--wrong-way-every", "9", "--abandon-edges", "E104,E103", "--wrong-way-edges", "E101,E102", *fixed)
+    on = _start(probe, tmp_path, "--out", str(tmp_path / "on"), *args)
+    off = _start(probe, tmp_path, "--out", str(tmp_path / "off"), *args, "--set", "behavior.abandoned_pass_blocked_by_wrong_way=false")
+    _finish(on), _finish(off)
+    p = json.loads((tmp_path / "on" / "probe.json").read_text())
+    s = json.loads((tmp_path / "on" / "summary.json").read_text())
+    x = s["v5"]["shoulder"]
+    assert p["too_fast"] == [] and p["passed_beside_wrong_way"] == []
+    assert json.loads((tmp_path / "off" / "probe.json").read_text())["passed_beside_wrong_way"] != []   # 規則を切ると見つかる
+    assert p["polygons_at_end"] == x["cars"] > 0 and x["passes"] > 0      # 最後まで残る
+    assert s["v5"]["left_car_at_full_shelter"]["pass_blocked"]["drivers"] > 0
+    assert s["vehicle_abandonment_count"] == p["abandoned"]               # 降りた人を乗り捨てに数えない
+    assert s["unarrived_drivers"] == 0 and s["stopped_vehicles"]["drivers_over_threshold"] == 0
+    assert s["collisions"]["colliding_vehicles"] == 0
+
+
+@slow
+def test_motivation_never_decreases_in_sumo(tmp_path):
+    """6.10 節: 行動しても B(t) が減らず、次の渋滞で続きから増える。自分の意思での経路変更は 1 人 1 回まで。"""
+    trace = ZSN_DIR / "tools" / "trace_motivation.py"
+    _finish(_start(trace, tmp_path, "--out", str(tmp_path / "carry"), "--seed", "1003", "--set", "condition.v2v_capable_rate=0.5"))
+    last, after_action = {}, 0
+    for r in _rows(tmp_path / "carry" / "motivation_trace.csv"):
+        t, base = float(r["time"]), float(r["base"])
+        if r["driver_id"] in last:
+            t0, base0, acted = last[r["driver_id"]]
+            assert base >= base0 - 1e-6, r
+            after_action += acted
+        last[r["driver_id"]] = (t, base, bool(r["executed"]))
+    assert after_action > 0
+    assert max(int(r["route_changes_motivated"]) for r in _rows(tmp_path / "carry" / "drivers.csv")) == 1

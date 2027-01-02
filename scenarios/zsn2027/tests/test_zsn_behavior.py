@@ -178,6 +178,7 @@ def test_b17_failed_pedestrian_creation_keeps_the_driver(behavior_runner, monkey
 
 
 def test_case_c_blocks_then_removes_and_b20_records(behavior_runner, monkeypatch):
+    behavior_runner["behavior"]["abandoned_after_block"] = "remove"            # 路肩に残す規則は test_zsn_v5.py
     fake = _FakeTraci()
     monkeypatch.setattr(runner, "traci", fake)
     monkeypatch.setattr(runner, "vehicle_abandant_behavior",
@@ -198,6 +199,7 @@ def test_case_c_zero_duration_removes_immediately(behavior_runner, monkeypatch):
     fake = _FakeTraci()
     monkeypatch.setattr(runner, "traci", fake)
     behavior_runner["behavior"]["abandoned_block_duration"] = 0.0
+    behavior_runner["behavior"]["abandoned_after_block"] = "remove"
     monkeypatch.setattr(runner, "vehicle_abandant_behavior", lambda **kw: (1, "ped_x_0", 10.0))
     ok, _ = runner.abandon_vehicle("init_ShelterA_1_4", "E101", None, _Agent(), None, 900.0)
     assert ok and fake.removed == ["init_ShelterA_1_4"] and runner.ABANDONED_BLOCKING == {}

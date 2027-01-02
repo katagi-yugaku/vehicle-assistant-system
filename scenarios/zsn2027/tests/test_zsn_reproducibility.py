@@ -38,7 +38,7 @@ def test_same_seed_gives_identical_output(tmp_path):
     assert run_config["environment"]["sumo_version"].startswith("Eclipse SUMO sumo Version")
     assert run_config["config"]["simulation"]["end_time"] == 600.0
     assert set(run_config["input_files"]) == {"config", "sumocfg", "net", "routes", "start_end",
-                                              "additional:ishinomaki_two_shelter.add.xml", "additional:tls_jip.add.xml"}
+                                              "additional:ishinomaki_two_shelter.add.xml"}
 
     summary = json.loads((a / "summary.json").read_text())
     # B5: 未到着の運転者数を必ず出す。生成 = 到着 + 未到着

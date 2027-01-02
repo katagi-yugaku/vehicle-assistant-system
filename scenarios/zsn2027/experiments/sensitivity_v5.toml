@@ -1,6 +1,10 @@
-# ZSN2027 感度分析 v5（2027-01-01）: 基準から 1 つずつ変える。10 種 × 方式 3 = 30 条件 × 50 seed = 1,500 run
-#   基準: 信号なし・浸透率 0.5・600 台・容量 A 200 / B 1,600（main_v5 の notls_none・notls_v2v_p050・notls_dtn_p050。ここでは回さない）
-#   slopeAB は、B の手前にも A と同じ減速を置く（B も渋滞する場合）
+# ZSN2027 感度分析 v5（2027-01-01、2027-01-02 に w の 4 種と tscaled を追加）: 基準から 1 つずつ変える。18 種 × 方式 3 = 54 条件 × 50 seed = 2,700 run
+#   基準: 信号なし・浸透率 0.5・600 台・容量 A 150 / B 1,600（main_v5 の notls_none・notls_v2v_p050・notls_dtn_p050。ここでは回さない）
+#   減速は A・B の両方の手前に置くのが基準（2027-01-02 決定）。slopeA は A の手前だけにする（B が渋滞しない場合）
+#   maxrc0 は経路変更の上限なし、breset は行動で B(t) を 0 に戻す（SPEC v5 6.10 節）、mergeprio は信号を消すだけで本線優先（6.11 節）
+#   tscaled は t1・t2 を 539・609 にする（渋滞の長さに合わせて 310・350 を 1.739 倍した値）。θ_va は基準のまま
+#   w0・w050・w150・w200 は、情報への反応の強さ（I(t) の重み w_tsu・w_jam・w_full）を 0・0.5・1.5・2 倍にする（標準偏差も同じ倍率）
+#     w0 は「情報は届くが動機には効かない」。所要時間の表と、満杯と知っている避難エリアを除く判断は残る
 #   cardep10・20・30 は、車でないと避難できない人の割合（乗り捨てと逆走を選ばない。経路変更は選ぶ）
 #   t1・t2・θ は車両数を変えても固定する。seed は main_v5 と同じ（対にして比べる）
 
@@ -17,12 +21,20 @@ dtn = ['condition.communication_mode="v2v_dtn"', "condition.v2v_capable_rate=0.5
 
 [factors.variant]
 capA100 = ["shelters.ShelterA_1.capacity=100"]
+capA200 = ["shelters.ShelterA_1.capacity=200"]
 capA350 = ["shelters.ShelterA_1.capacity=350"]
 allowfull = ["route_evaluation.exclude_known_full_shelters=false"]
-maxrc1 = ["behavior.max_route_changes=1"]
-slopeAB = ['slope_control.shelters=["ShelterA_1", "ShelterB_1"]']
+maxrc0 = ["behavior.max_route_changes=0"]
+breset = ["behavior.carry_over_motivation=false"]
+mergeprio = ['network.sumocfg_tls_off=""']
+slopeA = ['slope_control.shelters=["ShelterA_1"]']
 N400 = ["demand.num_vehicles=400", "demand.vehicles_by_start_edge.-E1=200", "demand.vehicles_by_start_edge.E1=200"]
 N800 = ["demand.num_vehicles=800", "demand.vehicles_by_start_edge.-E1=400", "demand.vehicles_by_start_edge.E1=400"]
 cardep10 = ["condition.car_dependent_rate=0.1"]
 cardep20 = ["condition.car_dependent_rate=0.2"]
 cardep30 = ["condition.car_dependent_rate=0.3"]
+w0 = ["attributes.active.w_tsu.mean=0.0", "attributes.active.w_tsu.sd=0.0", "attributes.active.w_jam.mean=0.0", "attributes.active.w_jam.sd=0.0", "attributes.active.w_full.mean=0.0", "attributes.active.w_full.sd=0.0"]
+w050 = ["attributes.active.w_tsu.mean=250.0", "attributes.active.w_tsu.sd=98.5", "attributes.active.w_jam.mean=225.0", "attributes.active.w_jam.sd=93.5", "attributes.active.w_full.mean=250.0", "attributes.active.w_full.sd=98.5"]
+w150 = ["attributes.active.w_tsu.mean=750.0", "attributes.active.w_tsu.sd=295.5", "attributes.active.w_jam.mean=675.0", "attributes.active.w_jam.sd=280.5", "attributes.active.w_full.mean=750.0", "attributes.active.w_full.sd=295.5"]
+w200 = ["attributes.active.w_tsu.mean=1000.0", "attributes.active.w_tsu.sd=394.0", "attributes.active.w_jam.mean=900.0", "attributes.active.w_jam.sd=374.0", "attributes.active.w_full.mean=1000.0", "attributes.active.w_full.sd=394.0"]
+tscaled = ["motivation.base.t1=539.0", "motivation.base.t2=609.0"]

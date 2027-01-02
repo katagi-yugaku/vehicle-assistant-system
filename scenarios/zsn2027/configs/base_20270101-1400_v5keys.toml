@@ -31,6 +31,7 @@ congestion_threshold_speed = 2.0   # 渋滞判定の速度 [m/s]（runner の TH
 
 [network]
 sumocfg = "ishinomaki_two_shelter_v2_jiptls.sumocfg"   # 地図 v2（2026-12-28、逆走用の車線を整えた）＋ JIP 方式の信号（2026-12-30、tools/make_jip_tls_net.py）
+sumocfg_tls_off = ""   # v5 6.11 節: 信号なしのときの地図。"" = 上と同じ地図で信号を消すだけ
 start_end_file = "start_end_edgeIDs_ishinomaki_two_shelter.json"   # A15: commit b527323 の内容
 
 [demand]
@@ -180,6 +181,7 @@ majority_m_min = 0.0             # use_majority_m_min = true のときだけ使�
 
 [behavior]
 reset_after_action = false       # C1・D5: 行動後のリセットは論文にないので OFF（true で比較できる）
+carry_over_motivation = false    # v5 6.10 節: true = B(t) は渋滞の中だけで増え、次の渋滞で続きから。false = 行動で 0 に戻す
 action_selection = "theta_order"  # v5 2.1 節: 最も早く閾値を超えた行動（"theta_order" = θ の小さい順）
 max_route_changes = 1            # v5 2.1 節: 決意による経路変更の上限。0 = なし、1 = 1 台 1 回（強制 U ターンの後も決意の変更をしない）
 uturn_blocked_by_wrong_way = false     # v5 6.7 節: 逆走車両が対向車線をふさいでいる間は U ターンできない
@@ -199,6 +201,9 @@ head_on_distance = 50.0          # B7・D7: 前方から向かってくる車両
 head_on_opposite_lane_index = 1  # 対向 edge の通常の車線
 wrong_way_confirm_window = 10.0  # B18: 逆走の要求から、実際に車線を移ったかを確かめるまでの猶予 [s]
 abandoned_block_duration = 60.0  # D15（案C）: 乗り捨てた車両が車線を塞ぐ時間 [s]。0 なら DICOMO2026 と同じ（すぐ取り除く）
+abandoned_after_block = "remove"     # v5 6.8 節: 塞ぐ時間の後に取り除く（それまでの動作）
+abandoned_pass_speed = 2.0
+abandoned_pass_blocked_by_wrong_way = false
 abandonment_forbidden_edges = ["-E130", "-E129", "-E128", "-E104", "-E105", "-E106"]
 # 逆走車線の終端付近での降車（2026-12-28 決定）: 逆走用の車線の終端（入口の手前）で車を置き、歩いて避難地に入る。
 # 後から来た逆走車両は、置かれた車両の後ろに連なって停まり、そこで降りる。置いた車両は最後まで残り、通信しない。

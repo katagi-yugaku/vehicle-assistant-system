@@ -1,0 +1,11 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<configuration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://sumo.dlr.de/xsd/sumoConfiguration.xsd">
+  <input>
+    <net-file value="ishinomaki_two_shelter_v2_allway.net.xml" />
+    <route-files value="ishinomaki_two_shelter.rou.xml" />
+    <additional-files value="ishinomaki_two_shelter.add.xml" />
+  </input>
+  <processing>
+    <parking.maneuver value="true" />
+  </processing>
+</configuration>

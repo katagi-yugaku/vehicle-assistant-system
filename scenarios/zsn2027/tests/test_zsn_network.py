@@ -238,3 +238,12 @@ def test_jiptls_net_keeps_v2_lanes(new_net):
         assert et.getRawShape() == e.getRawShape()
         assert [(l.getPermissions(), l.getSpeed(), round(l.getLength(), 2)) for l in et.getLanes()] == \
                [(l.getPermissions(), l.getSpeed(), round(l.getLength(), 2)) for l in e.getLanes()], e.getID()
+
+
+def test_allway_net_changes_only_the_merge_rule():
+    """SPEC v5 6.11 節: 信号なしのときの地図は、合流点 Y2 の規則だけが違う。"""
+    import subprocess
+    import sys
+    result = subprocess.run([sys.executable, "-B", str(DATA.parent / "tools" / "make_allway_net.py"), "--check"],
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr

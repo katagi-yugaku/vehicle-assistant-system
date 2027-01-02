@@ -46,7 +46,7 @@ SCHEMA: dict[str, Any] = {
         "decision_interval": NUM,
         "congestion_threshold_speed": NUM,
     },
-    "network": {"sumocfg": str, "start_end_file": str},
+    "network": {"sumocfg": str, "sumocfg_tls_off": str, "start_end_file": str},
     "demand": {
         "num_vehicles": int,
         "vehicle_interval": NUM,
@@ -116,6 +116,7 @@ SCHEMA: dict[str, Any] = {
     "behavior_model": {"majority_count_cap": int, "use_majority_m_min": bool, "majority_m_min": NUM},
     "behavior": {
         "reset_after_action": bool,
+        "carry_over_motivation": bool,
         "action_selection": str,
         "max_route_changes": int,
         "uturn_blocked_by_wrong_way": bool,
@@ -140,6 +141,9 @@ SCHEMA: dict[str, Any] = {
         "ww_dismount_entry_gap": NUM,
         "ww_dismount_zone_edges": list,
         "abandoned_block_duration": NUM,
+        "abandoned_after_block": str,
+        "abandoned_pass_speed": NUM,
+        "abandoned_pass_blocked_by_wrong_way": bool,
         "head_on_opposite_lane_index": int,
         "abandonment_forbidden_edges": list,
     },
@@ -245,10 +249,16 @@ def _semantic_checks(cfg: dict) -> None:
     behavior = cfg["behavior"]
     if behavior["action_selection"] not in ("theta_order", "first_crossing"):
         raise ConfigError("behavior.action_selection must be theta_order or first_crossing")
+    if behavior["carry_over_motivation"] and not behavior["reset_after_action"]:
+        raise ConfigError("behavior.carry_over_motivation requires reset_after_action = true")
     if behavior["max_route_changes"] < 0:
         raise ConfigError("behavior.max_route_changes must be >= 0 (0 = no limit)")
     if behavior["uturn_clear_distance"] < 0 or behavior["wrong_way_start_clear_distance"] < 0:
         raise ConfigError("behavior.uturn_clear_distance / wrong_way_start_clear_distance must be >= 0")
+    if behavior["abandoned_after_block"] not in ("remove", "shoulder"):
+        raise ConfigError("behavior.abandoned_after_block must be remove or shoulder")
+    if behavior["abandoned_pass_speed"] <= 0:
+        raise ConfigError("behavior.abandoned_pass_speed must be > 0")
     jam = cfg["congestion_detection"]
     if jam["mode"] not in ("instant", "window"):
         raise ConfigError("congestion_detection.mode must be instant or window")

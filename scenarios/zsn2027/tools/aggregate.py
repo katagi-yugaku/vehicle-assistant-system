@@ -124,6 +124,12 @@ def v5_metrics(s: dict, run_dir: Path) -> dict:
         m[(BEHAV, f"left_car_{how}_drivers")] = x["drivers"]
     m[(BEHAV, "wrong_way_start_blocked_by_oncoming")] = v["wrong_way_start_blocked_by_oncoming"]["count"]
     m[(BEHAV, "head_on_encounters")] = v["head_on_encounters"]
+    if "shoulder" in v:                                    # SPEC v5 6.8 節
+        x = v["shoulder"]
+        m[(BEHAV, "shoulder_cars")] = x["cars"]
+        m[(BEHAV, "shoulder_passes")] = x["passes"]
+        m[(BEHAV, "shoulder_pass_blocked_count")] = sum(b["count"] for b in x["blocked"].values())
+        m[(BEHAV, "shoulder_pass_wait_total_s")] = x["wait"]["total_s"]
     return m
 
 

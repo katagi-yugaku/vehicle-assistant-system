@@ -29,6 +29,7 @@ congestion_threshold_speed = 2.0   # 渋滞判定の速度 [m/s]（runner の TH
 
 [network]
 sumocfg = "ishinomaki_two_shelter_v2_jiptls.sumocfg"   # 地図 v2（2026-12-28、逆走用の車線を整えた）＋ JIP 方式の信号（2026-12-30、tools/make_jip_tls_net.py）
+sumocfg_tls_off = "ishinomaki_two_shelter_v2_allway.sumocfg"   # v5 6.11 節: 信号なしのときの地図（B の手前の合流点 Y2 だけ、1 台ずつ譲り合う）。"" = 上と同じ地図で信号を消すだけ
 start_end_file = "start_end_edgeIDs_ishinomaki_two_shelter.json"   # A15: commit b527323 の内容
 
 [demand]
@@ -69,7 +70,7 @@ id = "zsn_ped"
 speed = 1.38
 
 [shelters.ShelterA_1]
-capacity = 200               # v5 6.3 節: 日和山公園と周辺道路（想定値）
+capacity = 150               # v5 6.12 節: 日和山公園と周辺道路（想定値。2027-01-02: 200 → 150）
 arrival_edge = "E2"
 
 [shelters.ShelterB_1]
@@ -129,8 +130,8 @@ b_min = 0.0
 b_max = 5000.0
 k1 = 0.011
 k2 = 0.032
-t1 = 733.0                       # D12 再調整（2027-01-01 承認）: DICOMO2026 の 310 を、信号あり・行動なしの run の
-t2 = 828.0                       #   渋滞→到着の平均の比（1,017.2 / 430 = 2.366）で伸ばした。旧値 310・350。phase4/CALIBRATION_PROPOSAL_v3.md
+t1 = 310.0                       # 2027-01-02: DICOMO2026 の値に戻した。渋滞の長さに比例して伸ばす（733・828、600 台・両側の減速なら 539・609）と、
+t2 = 350.0                       #   渋滞が長いほど運転者が我慢強くなるため。伸ばした値は感度 tscaled で比べる（SPEC v5 6.9 節）
 table_max_time = 7200            # B(t) の表の長さ [s]。終了時刻以上にする（2027-01-01: 900 → 3500、v5: 7200。t1・t2 = 733・828 では 899 s で 4,420 に頭打ちだった。phase4/CALIBRATION_PROPOSAL_v4.md）
 
 [motivation.info]                # 式5
@@ -178,9 +179,10 @@ use_majority_m_min = false       # D3: M_min を使わない（−D_i をその�
 majority_m_min = 0.0             # use_majority_m_min = true のときだけ使う
 
 [behavior]
-reset_after_action = true        # v5 2.1 節: 行動（強制 U ターンを含む）に成功したら、B(t) と情報の経過時間を 0 に戻す
+reset_after_action = true        # v5 2.1 節: 行動（強制 U ターンを含む）に成功したら、渋滞遭遇の印を消す。B(t) をどうするかは下の行
+carry_over_motivation = true    # v5 6.10 節: true = B(t) は渋滞の中だけで増え、次の渋滞で続きから。false = 行動で 0 に戻す
 action_selection = "first_crossing"  # v5 2.1 節: 最も早く閾値を超えた行動（"theta_order" = θ の小さい順）
-max_route_changes = 0            # v5 2.1 節: 決意による経路変更の上限。0 = なし、1 = 1 台 1 回（強制 U ターンの後も決意の変更をしない）
+max_route_changes = 1            # v5 6.10 節: 自分の意思での経路変更は 1 回まで（強制 U ターンの後もしない）。0 = 上限なし
 uturn_blocked_by_wrong_way = true     # v5 6.7 節: 逆走車両が対向車線をふさいでいる間は U ターンできない
 uturn_clear_distance = 50.0           #   U ターン後に進む方向で、逆走車両がいてはいけない距離 [m]（真横は車長 + 最小車間）
 wrong_way_start_clear_distance = 50.0   # v5 6.7 節: 前方のこの距離に対向車がいれば逆走を始められない [m]（0 = 確かめない）
@@ -198,6 +200,9 @@ head_on_distance = 50.0          # B7・D7: 前方から向かってくる車両
 head_on_opposite_lane_index = 1  # 対向 edge の通常の車線
 wrong_way_confirm_window = 10.0  # B18: 逆走の要求から、実際に車線を移ったかを確かめるまでの猶予 [s]
 abandoned_block_duration = 60.0  # D15（案C）: 乗り捨てた車両が車線を塞ぐ時間 [s]。0 なら DICOMO2026 と同じ（すぐ取り除く）
+abandoned_after_block = "shoulder"    # v5 6.8 節: 塞ぐ時間の後、"shoulder" = 路肩に最後まで残す、"remove" = 取り除く（それまでの動作）
+abandoned_pass_speed = 2.0            #   後続が、路肩の車両の横（前後 車長 + 最小車間）を抜ける速度の上限 [m/s]
+abandoned_pass_blocked_by_wrong_way = true   #   真横の対向車線に逆走車両がいれば抜けられない（走行中なら待つ、置かれた車両なら降りて歩く）
 abandonment_forbidden_edges = ["-E130", "-E129", "-E128", "-E104", "-E105", "-E106"]
 # 逆走車線の終端付近での降車（2026-12-28 決定）: 逆走用の車線の終端（入口の手前）で車を置き、歩いて避難地に入る。
 # 後から来た逆走車両は、置かれた車両の後ろに連なって停まり、そこで降りる。置いた車両は最後まで残り、通信しない。
@@ -229,7 +234,7 @@ density_normalizer = 10.0
 density_coeff_k = 12.0
 density_coeff_inflection = 0.35
 density_coeff_min = 0.4
-shelters = ["ShelterA_1"]   # v5 6.3 節: 速度制御を置く避難地の手前
+shelters = ["ShelterA_1", "ShelterB_1"]   # v5 6.3 節: 入口手前の減速を置く避難地（2027-01-02: A だけ → 両方。B は駐車待ちなどによる減速）
 
 [congestion_detection]           # 「渋滞に巻き込まれた」の判定（N5。値は DICOMO2026 実装のまま）
 leader_search_dist = 100.0

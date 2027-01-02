@@ -13,7 +13,7 @@ def test_base_config_loads(base_config_path):
     assert cfg["simulation"]["end_time"] == 7200.0          # v5 6.1 節
     assert cfg["demand"]["vehicle_interval"] == 5.0          # B4
     assert cfg["vehicle_type"]["max_speed"] == 9.0           # B2/B3
-    assert cfg["shelters"]["ShelterA_1"]["capacity"] == 200           # v5 6.3 節
+    assert cfg["shelters"]["ShelterA_1"]["capacity"] == 150           # v5 6.12 節
     assert cfg["shelters"]["ShelterB_1"]["capacity"] == 1600
 
 

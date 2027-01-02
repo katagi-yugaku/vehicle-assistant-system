@@ -22,6 +22,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import action_distribution  # noqa: E402
 import aggregate  # noqa: E402
 import verify_runs  # noqa: E402
 
@@ -135,6 +136,7 @@ def main(argv=None) -> int:
     fails = 0
     if groups:
         aggregate.aggregate(dict(sorted(groups.items())), final)
+        action_distribution.write_tables(dict(sorted(groups.items())), final)
         results = verify_runs.verify([d for ds in groups.values() for d in ds])
         fails = sum(1 for _, b, _ in results if b == "FAIL")
         vlines = ["# 検証", "", "| 項目 | 判定 | 内容 |", "|---|---|---|"]
@@ -168,7 +170,8 @@ def main(argv=None) -> int:
     print(summary.read_text(encoding="utf-8"))
 
     attach = [final / n for n in ("summary.md", "metrics.csv", "conditions.json", "verification.md",
-                                       "information_over_time.csv", "route_change_rejected_by_edge.csv")]
+                                       "information_over_time.csv", "route_change_rejected_by_edge.csv",
+                                       "actions_over_time.csv", "actions_by_place.csv", "actions_per_run.csv")]
     cmd = [sys.executable, str(HERE / "notify_mail.py"),
            "--subject", f"[zsn2027] {manifest['run_id']} {verdict}" + (f" (検証 FAIL {fails})" if fails else ""),
            "--body-file", str(summary), "--attach", *[str(p) for p in attach if p.exists()]]
